@@ -10,7 +10,11 @@ from typing import Annotated
 import typer
 
 from fulltext_retriever.config import Settings
-from fulltext_retriever.export.report_writer import write_json_report
+from fulltext_retriever.export.report_writer import (
+    write_csv_report,
+    write_follow_up_list,
+    write_json_report,
+)
 from fulltext_retriever.ingest import load_references
 from fulltext_retriever.logging_setup import configure_logging
 from fulltext_retriever.pipeline import process_records
@@ -46,6 +50,10 @@ def run(
     results = asyncio.run(process_records(records, settings, dry_run=dry_run))
     report_path = write_json_report(results, settings.reports_dir / "latest_report.json")
     logger.info("Bericht geschrieben nach: %s", report_path)
+    csv_path = write_csv_report(results, settings.reports_dir / "latest_report.csv")
+    logger.info("CSV-Bericht geschrieben nach: %s", csv_path)
+    follow_up_path = write_follow_up_list(results, settings.reports_dir / "latest_follow_up.csv")
+    logger.info("Nacharbeitsliste geschrieben nach: %s", follow_up_path)
 
 
 @app.command()

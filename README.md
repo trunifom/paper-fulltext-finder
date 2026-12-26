@@ -29,12 +29,28 @@ pytest
 fulltext-retriever run data/input/sample_dois.csv --dry-run
 ~~~
 
+`config/settings.toml` wird automatisch geladen; `.env` und
+Umgebungsvariablen haben Vorrang.
+
 ## Optionale Extras
 
 - `pip install -e ".[gui]"` — Streamlit-Oberflaeche
 - `pip install -e ".[browser]"` — `patchright` fuer Stufe 6 (persistentes SSO-/EZproxy-Profil)
 - `pip install -e ".[pdf-extra]"` — `pymupdf` (Achtung: AGPL / kommerziell, nicht thread-sicher!)
 - `pip install -e ".[mcp]"` — `fastmcp` fuer optionale Agenten-Anbindung
+
+Die Oberfläche startest du anschliessend mit:
+
+```bash
+streamlit run src/fulltext_retriever/gui/app.py
+```
+
+Sie akzeptiert CSV-, RIS- und BibTeX-Dateien. Ein Probelauf ist vorausgewählt;
+API-Abfragen und PDF-Downloads beginnen erst nach dem Deaktivieren dieser Option.
+
+Berichte werden als `latest_report.json`, `latest_report.csv` und
+`latest_follow_up.csv` im konfigurierten Berichtsordner abgelegt. Validierte PDFs
+werden bei aktivierter Zotero-Übergabe zusätzlich nach `data/staging_zotero/` kopiert.
 
 Nach erfolgreicher Installation empfiehlt sich ein Lockfile (`uv lock` oder `pip freeze > requirements.lock`).
 

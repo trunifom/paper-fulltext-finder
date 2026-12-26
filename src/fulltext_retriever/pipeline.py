@@ -13,6 +13,7 @@ import httpx
 from fulltext_retriever.cache.sqlite_store import SqliteCacheStore
 from fulltext_retriever.config import Settings
 from fulltext_retriever.exceptions import ProviderNotConfiguredError, RateLimitError
+from fulltext_retriever.export.zotero_bridge import stage_for_zotero
 from fulltext_retriever.http.client import PoliteHttpClient
 from fulltext_retriever.models import (
     AttemptLog,
@@ -79,6 +80,7 @@ async def process_records(
                         detail="Validierte Datei aus dem Cache wiederverwendet.",
                     )
                 )
+                _stage_for_zotero(result, settings)
                 results.append(result)
                 continue
             if cached is not None and cached.status == RetrievalStatus.NOT_FOUND:
@@ -198,6 +200,7 @@ async def process_records(
                         provider=candidate.provider,
                         saved_path=saved_path,
                     )
+                    _stage_for_zotero(result, settings)
                     break
 
                 if result.status == RetrievalStatus.FOUND_PDF:
@@ -219,6 +222,25 @@ async def process_records(
                         )
             results.append(result)
     return results
+
+
+def _stage_for_zotero(result: RetrievalResult, settings: Settings) -> None:
+    if not settings.copy_valid_to_zotero_staging or result.saved_path is None:
+        return
+    try:
+        stage_for_zotero(result.saved_path, settings.staging_zotero_dir)
+    except OSError as exc:
+        detail = (
+            f"Zotero-Staging fehlgeschlagen ({type(exc).__name__}); bitte den Zielordner prüfen."
+        )
+        logger.warning("Zotero-Staging fehlgeschlagen fuer DOI %s: %s", result.record.doi, detail)
+        outcome = "error"
+    else:
+        detail = "Validierte PDF fuer zotero-attanger bereitgestellt."
+        outcome = "staged"
+    result.attempts.append(
+        AttemptLog(stage=7, provider="zotero_attanger", outcome=outcome, detail=detail)
+    )
 
 
 async def _download_pdf(

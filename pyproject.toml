@@ -34,7 +34,7 @@ mcp = [
   "fastmcp>=2.0",
 ]
 gui = [
-  "streamlit>=1.40",
+  "streamlit>=1.69",
 ]
 dev = [
   "pytest>=8.2",

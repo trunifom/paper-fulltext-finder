@@ -30,9 +30,7 @@ def _settings(tmp_path: Path, **overrides: object) -> Settings:
 async def test_openalex_returns_unique_pdf_locations(tmp_path: Path) -> None:
     pdf_url = "https://repository.example.org/paper.pdf"
     with respx.mock as router:
-        route = router.get(
-            "https://api.openalex.org/works/https://doi.org/10.1000/example"
-        ).mock(
+        route = router.get("https://api.openalex.org/works/https://doi.org/10.1000/example").mock(
             return_value=httpx.Response(
                 200,
                 json={
@@ -90,9 +88,7 @@ async def test_core_returns_only_exact_doi_matches_with_bearer_key(
         )
         settings = _settings(tmp_path, core_api_key="test-key")
         async with PoliteHttpClient(settings) as client:
-            candidates = await CoreV3Provider().find_candidates(
-                _record(), client, settings
-            )
+            candidates = await CoreV3Provider().find_candidates(_record(), client, settings)
 
     assert route.call_count == 1
     request = route.calls[0].request

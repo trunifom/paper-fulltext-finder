@@ -27,15 +27,13 @@ def _settings(tmp_path: Path) -> Settings:
         cache_db=tmp_path / "cache.sqlite",
         pdf_dir=tmp_path / "pdf",
         quarantine_dir=tmp_path / "quarantine",
+        staging_zotero_dir=tmp_path / "staging",
         min_pdf_bytes=100,
     )
 
 
 def _unpaywall_url(doi: str) -> str:
-    return (
-        f"https://api.unpaywall.org/v2/{quote(doi, safe='')}"
-        "?email=reader%40example.org"
-    )
+    return f"https://api.unpaywall.org/v2/{quote(doi, safe='')}?email=reader%40example.org"
 
 
 async def test_process_records_downloads_and_caches_valid_pdf(tmp_path: Path) -> None:
@@ -62,6 +60,7 @@ async def test_process_records_downloads_and_caches_valid_pdf(tmp_path: Path) ->
     assert first[0].status == RetrievalStatus.FOUND_PDF
     assert first[0].saved_path is not None
     assert first[0].saved_path.is_file()
+    assert list((tmp_path / "staging").glob("*.pdf"))[0].read_bytes() == pdf_bytes
     assert second[0].status == RetrievalStatus.FOUND_PDF
     assert second[0].attempts[0].outcome == "cache_hit"
     assert unpaywall.call_count == 1
@@ -107,12 +106,10 @@ async def test_process_records_uses_negative_cache_for_not_found(tmp_path: Path)
     doi = "10.1000/missing"
 
     with respx.mock as router:
-        unpaywall = router.get(_unpaywall_url(doi)).mock(
+        unpaywall = router.get(_unpaywall_url(doi)).mock(return_value=httpx.Response(404))
+        openalex = router.get(f"https://api.openalex.org/works/https://doi.org/{doi}").mock(
             return_value=httpx.Response(404)
         )
-        openalex = router.get(
-            f"https://api.openalex.org/works/https://doi.org/{doi}"
-        ).mock(return_value=httpx.Response(404))
         first = await process_records([_record(doi)], _settings(tmp_path))
         second = await process_records([_record(doi)], _settings(tmp_path))
 
@@ -127,12 +124,10 @@ async def test_process_records_does_not_cache_provider_errors(tmp_path: Path) ->
     doi = "10.1000/server-error"
 
     with respx.mock as router:
-        unpaywall = router.get(_unpaywall_url(doi)).mock(
+        unpaywall = router.get(_unpaywall_url(doi)).mock(return_value=httpx.Response(500))
+        openalex = router.get(f"https://api.openalex.org/works/https://doi.org/{doi}").mock(
             return_value=httpx.Response(500)
         )
-        openalex = router.get(
-            f"https://api.openalex.org/works/https://doi.org/{doi}"
-        ).mock(return_value=httpx.Response(500))
         first = await process_records([_record(doi)], _settings(tmp_path))
         second = await process_records([_record(doi)], _settings(tmp_path))
 

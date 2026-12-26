@@ -150,6 +150,7 @@ async def process_records(
                             target_path,
                         )
                     except Exception as exc:
+                        had_provider_error = True
                         detail = _error_detail(exc)
                         logger.warning(
                             "Kandidat von %s fuer DOI %s fehlgeschlagen: %s",

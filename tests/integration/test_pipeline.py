@@ -22,15 +22,17 @@ def _record(doi: str) -> ReferenceRecord:
     return ReferenceRecord(source_file="test.ris", doi=doi)
 
 
-def _settings(tmp_path: Path) -> Settings:
-    return Settings(
-        contact_email="reader@example.org",
-        cache_db=tmp_path / "cache.sqlite",
-        pdf_dir=tmp_path / "pdf",
-        quarantine_dir=tmp_path / "quarantine",
-        staging_zotero_dir=tmp_path / "staging",
-        min_pdf_bytes=100,
-    )
+def _settings(tmp_path: Path, **overrides: object) -> Settings:
+    values: dict[str, object] = {
+        "contact_email": "reader@example.org",
+        "cache_db": tmp_path / "cache.sqlite",
+        "pdf_dir": tmp_path / "pdf",
+        "quarantine_dir": tmp_path / "quarantine",
+        "staging_zotero_dir": tmp_path / "staging",
+        "min_pdf_bytes": 100,
+        **overrides,
+    }
+    return Settings.model_validate(values)
 
 
 def _unpaywall_url(doi: str) -> str:
@@ -156,3 +158,32 @@ async def test_process_records_does_not_cache_provider_errors(tmp_path: Path) ->
     assert second[0].status == RetrievalStatus.ERROR
     assert unpaywall.call_count == 2
     assert openalex.call_count == 2
+
+
+async def test_elsevier_entitlement_failure_is_logged_without_exposing_key(
+    tmp_path: Path,
+) -> None:
+    secret = "test-elsevier-secret"
+    settings = _settings(
+        tmp_path,
+        enabled_stages=[4],
+        elsevier_api_key=secret,
+        elsevier_insttoken="test-institution-secret",
+    )
+    url = "https://api.elsevier.com/content/article/doi/10.1016/j.example.2025.01.001"
+
+    with respx.mock as router:
+        route = router.get(url).mock(return_value=httpx.Response(403))
+        results = await process_records(
+            [_record("10.1016/j.example.2025.01.001")],
+            settings,
+        )
+
+    assert route.call_count == 1
+    assert route.calls[0].request.headers["X-ELS-APIKey"] == secret
+    assert route.calls[0].request.headers["X-ELS-Insttoken"] == "test-institution-secret"
+    assert results[0].status == RetrievalStatus.ERROR
+    assert results[0].attempts[-1].detail == "HTTP 403."
+    serialized = results[0].model_dump_json()
+    assert secret not in serialized
+    assert "test-institution-secret" not in serialized

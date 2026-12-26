@@ -1,9 +1,14 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
+from pathlib import Path
 
+import httpx
 import pytest
+import respx
 
+from fulltext_retriever.config import Settings
+from fulltext_retriever.http.client import PoliteHttpClient
 from fulltext_retriever.http.headers import (
     extract_signposting_links,
     parse_retry_after_seconds,
@@ -64,3 +69,31 @@ async def test_domain_rate_limiter_enforces_configured_parallel_limit() -> None:
     await asyncio.gather(*(request() for _ in range(6)))
 
     assert highest_active == 2
+
+
+@pytest.mark.asyncio
+async def test_stream_strips_credentials_on_cross_origin_redirect(tmp_path: Path) -> None:
+    settings = Settings(
+        cache_db=tmp_path / "cache.sqlite",
+        pdf_dir=tmp_path / "pdf",
+    )
+    with respx.mock as router:
+        api_route = router.get("https://api.publisher.example/article.pdf").mock(
+            return_value=httpx.Response(
+                302,
+                headers={"Location": "https://files.publisher-cdn.example/article.pdf"},
+            )
+        )
+        file_route = router.get("https://files.publisher-cdn.example/article.pdf").mock(
+            return_value=httpx.Response(200, content=b"%PDF-1.7 sample")
+        )
+        async with PoliteHttpClient(settings) as client, client.stream(
+            "https://api.publisher.example/article.pdf",
+            headers={"Accept": "application/pdf", "X-ELS-APIKey": "secret-key"},
+        ) as response:
+            content = await response.aread()
+
+    assert content.startswith(b"%PDF")
+    assert api_route.calls[0].request.headers["X-ELS-APIKey"] == "secret-key"
+    assert "X-ELS-APIKey" not in file_route.calls[0].request.headers
+    assert file_route.calls[0].request.headers["Accept"] == "application/pdf"

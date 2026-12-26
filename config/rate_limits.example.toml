@@ -82,6 +82,31 @@ requests_per_second = 2.5
 max_parallel = 1
 note = "Wiley TDM API: max. 3 req/s, nur Journals."
 
+[domains."api.elsevier.com"]
+requests_per_second = 1.0
+max_parallel = 1
+note = "Elsevier Article Retrieval API; nur mit API-Key und passendem Entitlement."
+
+[domains."api.springernature.com"]
+requests_per_second = 1.0
+max_parallel = 1
+note = "Springer Nature Open Access API; gezielte DOI-Abfragen."
+
+[domains."link.springer.com"]
+requests_per_second = 1.0
+max_parallel = 1
+note = "Konservative Drosselung fuer Springer-PDF-Downloads."
+
+[domains."ieeexploreapi.ieee.org"]
+requests_per_second = 1.0
+max_parallel = 1
+note = "IEEE Xplore DOI API; Open-Access-Treffer einzeln geprueft."
+
+[domains."ieeexplore.ieee.org"]
+requests_per_second = 1.0
+max_parallel = 1
+note = "Konservative Drosselung fuer IEEE-Xplore-PDF-Downloads."
+
 [domains."web.archive.org"]
 requests_per_second = 0.7
 max_parallel = 1

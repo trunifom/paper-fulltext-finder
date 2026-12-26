@@ -37,8 +37,12 @@ nicht in Kandidatenberichte serialisiert.
    Open Policy Finder bleibt eine getrennte Policy-Metadatenquelle und wird nicht
    als Volltext-Host behandelt.
 4. **Stufe 4 — Legale Verlags-TDM-APIs (`stage4_publisher_tdm.py`)**
-   Elsevier (`X-ELS-Insttoken` Off-Campus!), Wiley TDM (PDF, 3 req/s, nur Journals),
-   Springer Nature (OA / Full Text JATS-XML), IEEE Xplore (max. 25 DOIs/Req).
+   Elsevier Article Retrieval (PDF, nur mit API-Key und passendem Content-Entitlement,
+   optional `X-ELS-Insttoken`), Wiley TDM (PDF, nur mit Token und berechtigtem
+   Journalzugriff), Springer Nature Open Access API und IEEE Xplore DOI API.
+   Springer- und IEEE-Metadaten werden auf exakte DOI, Open-Access-Status und
+   vertrauenswuerdige PDF-URLs geprueft. API-Schluessel werden nicht in Kandidatenberichte
+   serialisiert; bei domainuebergreifenden PDF-Weiterleitungen werden Auth-Header entfernt.
 5. **Stufe 5 — FAIR Signposting & Content Negotiation (`stage5_signposting.py`)**
    HTTP-`Link`-Header (RFC 8288) vor HTML-Parsing; `Accept`-Aushandlung via `doi.org`
    oder INSPIRE-HEP (>=5 s Wartezeit nach HTTP 429).

@@ -19,6 +19,7 @@ from fulltext_retriever.providers.stage3_preprints import (
     OpenAireGraphProvider,
     SemanticScholarProvider,
 )
+from fulltext_retriever.providers.stage4_publisher_tdm import PublisherTdmProvider
 
 
 def build_default_providers(settings: Settings) -> list[BaseProvider]:
@@ -45,4 +46,6 @@ def build_default_providers(settings: Settings) -> list[BaseProvider]:
                 DataCiteVersionProvider(),
             )
         )
+    if 4 in settings.enabled_stages:
+        providers.append(PublisherTdmProvider())
     return providers

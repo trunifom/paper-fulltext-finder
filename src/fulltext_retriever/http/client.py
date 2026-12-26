@@ -13,6 +13,20 @@ from fulltext_retriever.exceptions import RateLimitError
 from fulltext_retriever.http.headers import parse_retry_after_seconds
 from fulltext_retriever.http.rate_limiter import DomainRateLimiter
 
+_CROSS_ORIGIN_REDIRECT_HEADERS = frozenset(
+    {
+        "accept",
+        "accept-encoding",
+        "host",
+        "if-match",
+        "if-modified-since",
+        "if-none-match",
+        "if-unmodified-since",
+        "range",
+        "user-agent",
+    }
+)
+
 
 class PoliteHttpClient:
     """Zentraler HTTP-Client fuer alle API-Provider."""
@@ -83,14 +97,50 @@ class PoliteHttpClient:
 
     @asynccontextmanager
     async def stream(self, url: str, **kwargs: object) -> AsyncIterator[httpx.Response]:
-        host = urlparse(url).hostname or ""
-        async with (
-            self._limiter.request_slot(host),
-            self._client.stream("GET", url, **kwargs) as response,  # type: ignore[arg-type]
-        ):
-            if response.status_code == 429:
-                retry_after = parse_retry_after_seconds(response.headers)
-                if host.lower() == "web.archive.org" and retry_after is not None:
-                    retry_after = max(60.0, retry_after)
-                raise RateLimitError(f"HTTP 429 von {host}", retry_after_s=retry_after)
-            yield response
+        request = self._client.build_request("GET", url, **kwargs)  # type: ignore[arg-type]
+        for _ in range(self._client.max_redirects + 1):
+            host = request.url.host
+            async with self._limiter.request_slot(host):
+                response = await self._client.send(
+                    request,
+                    stream=True,
+                    follow_redirects=False,
+                )
+                if response.status_code == 429:
+                    retry_after = parse_retry_after_seconds(response.headers)
+                    if host.lower() == "web.archive.org" and retry_after is not None:
+                        retry_after = max(60.0, retry_after)
+                    await response.aclose()
+                    raise RateLimitError(f"HTTP 429 von {host}", retry_after_s=retry_after)
+                next_request = response.next_request
+                if next_request is not None:
+                    await response.aclose()
+                    current_origin = (
+                        request.url.scheme,
+                        request.url.host,
+                        request.url.port,
+                    )
+                    next_origin = (
+                        next_request.url.scheme,
+                        next_request.url.host,
+                        next_request.url.port,
+                    )
+                    if current_origin != next_origin:
+                        next_request.headers = httpx.Headers(
+                            {
+                                name: value
+                                for name, value in next_request.headers.items()
+                                if name.casefold() in _CROSS_ORIGIN_REDIRECT_HEADERS
+                            }
+                        )
+                    request = next_request
+                    continue
+                try:
+                    yield response
+                finally:
+                    await response.aclose()
+                return
+        raise httpx.TooManyRedirects(
+            "Exceeded maximum allowed redirects.",
+            request=request,
+        )

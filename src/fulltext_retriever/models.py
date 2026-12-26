@@ -74,3 +74,4 @@ class CacheEntry(BaseModel):
     provider: str | None = None
     saved_path: Path | None = None
     updated_at: datetime
+    expires_at: datetime | None = None

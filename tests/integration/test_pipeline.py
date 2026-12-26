@@ -101,3 +101,42 @@ async def test_process_records_reports_missing_unpaywall_email(tmp_path: Path) -
     assert results[0].status == RetrievalStatus.ERROR
     detail = results[0].attempts[0].detail
     assert detail is not None and "CONTACT_EMAIL" in detail
+
+
+async def test_process_records_uses_negative_cache_for_not_found(tmp_path: Path) -> None:
+    doi = "10.1000/missing"
+
+    with respx.mock as router:
+        unpaywall = router.get(_unpaywall_url(doi)).mock(
+            return_value=httpx.Response(404)
+        )
+        openalex = router.get(
+            f"https://api.openalex.org/works/https://doi.org/{doi}"
+        ).mock(return_value=httpx.Response(404))
+        first = await process_records([_record(doi)], _settings(tmp_path))
+        second = await process_records([_record(doi)], _settings(tmp_path))
+
+    assert first[0].status == RetrievalStatus.NOT_FOUND
+    assert second[0].status == RetrievalStatus.NOT_FOUND
+    assert second[0].attempts[0].outcome == "negative_cache_hit"
+    assert unpaywall.call_count == 1
+    assert openalex.call_count == 1
+
+
+async def test_process_records_does_not_cache_provider_errors(tmp_path: Path) -> None:
+    doi = "10.1000/server-error"
+
+    with respx.mock as router:
+        unpaywall = router.get(_unpaywall_url(doi)).mock(
+            return_value=httpx.Response(500)
+        )
+        openalex = router.get(
+            f"https://api.openalex.org/works/https://doi.org/{doi}"
+        ).mock(return_value=httpx.Response(500))
+        first = await process_records([_record(doi)], _settings(tmp_path))
+        second = await process_records([_record(doi)], _settings(tmp_path))
+
+    assert first[0].status == RetrievalStatus.ERROR
+    assert second[0].status == RetrievalStatus.ERROR
+    assert unpaywall.call_count == 2
+    assert openalex.call_count == 2

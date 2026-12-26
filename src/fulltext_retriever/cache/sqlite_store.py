@@ -24,10 +24,15 @@ class SqliteCacheStore:
                     status TEXT NOT NULL,
                     provider TEXT,
                     saved_path TEXT,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    expires_at TEXT
                 )
                 """
             )
+            async with db.execute("PRAGMA table_info(lookup_cache)") as cursor:
+                columns = {row[1] for row in await cursor.fetchall()}
+            if "expires_at" not in columns:
+                await db.execute("ALTER TABLE lookup_cache ADD COLUMN expires_at TEXT")
             await db.commit()
 
     async def get(self, cache_key: str) -> CacheEntry | None:
@@ -35,7 +40,7 @@ class SqliteCacheStore:
             aiosqlite.connect(self._db_path) as db,
             db.execute(
                 """
-                SELECT status, provider, saved_path, updated_at
+                SELECT status, provider, saved_path, updated_at, expires_at
                 FROM lookup_cache
                 WHERE cache_key = ?
                 """,
@@ -44,15 +49,22 @@ class SqliteCacheStore:
         ):
             row = await cursor.fetchone()
 
-        if row is None:
-            return None
+            if row is None:
+                return None
 
-        return CacheEntry(
-            status=RetrievalStatus(row[0]),
-            provider=row[1],
-            saved_path=Path(row[2]) if row[2] else None,
-            updated_at=datetime.fromisoformat(row[3]),
-        )
+            expires_at = datetime.fromisoformat(row[4]) if row[4] else None
+            if expires_at is not None and expires_at <= datetime.now(UTC):
+                await db.execute("DELETE FROM lookup_cache WHERE cache_key = ?", (cache_key,))
+                await db.commit()
+                return None
+
+            return CacheEntry(
+                status=RetrievalStatus(row[0]),
+                provider=row[1],
+                saved_path=Path(row[2]) if row[2] else None,
+                updated_at=datetime.fromisoformat(row[3]),
+                expires_at=expires_at,
+            )
 
     async def put(
         self,
@@ -60,19 +72,21 @@ class SqliteCacheStore:
         status: RetrievalStatus,
         provider: str | None = None,
         saved_path: Path | None = None,
+        expires_at: datetime | None = None,
     ) -> None:
         async with aiosqlite.connect(self._db_path) as db:
             await db.execute(
                 """
                 INSERT INTO lookup_cache (
-                    cache_key, status, provider, saved_path, updated_at
+                    cache_key, status, provider, saved_path, updated_at, expires_at
                 )
-                VALUES (?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(cache_key) DO UPDATE SET
                     status = excluded.status,
                     provider = excluded.provider,
                     saved_path = excluded.saved_path,
-                    updated_at = excluded.updated_at
+                    updated_at = excluded.updated_at,
+                    expires_at = excluded.expires_at
                 """,
                 (
                     cache_key,
@@ -80,6 +94,7 @@ class SqliteCacheStore:
                     provider,
                     str(saved_path) if saved_path is not None else None,
                     datetime.now(UTC).isoformat(),
+                    expires_at.isoformat() if expires_at is not None else None,
                 ),
             )
             await db.commit()

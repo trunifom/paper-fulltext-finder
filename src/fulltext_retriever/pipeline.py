@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -20,16 +21,10 @@ from fulltext_retriever.models import (
     RetrievalResult,
     RetrievalStatus,
 )
-from fulltext_retriever.providers.base import BaseProvider
-from fulltext_retriever.providers.stage2_open_apis import UnpaywallProvider
+from fulltext_retriever.providers.registry import build_default_providers
 from fulltext_retriever.validation.pdf_validator import validate_pdf_file
 
 logger = logging.getLogger(__name__)
-
-
-def build_default_providers() -> list[BaseProvider]:
-    """Startpunkt: weitere Provider schrittweise einklinken."""
-    return [UnpaywallProvider()]
 
 
 async def process_records(
@@ -38,7 +33,7 @@ async def process_records(
     dry_run: bool = False,
 ) -> list[RetrievalResult]:
     results: list[RetrievalResult] = []
-    providers = build_default_providers()
+    providers = build_default_providers(settings)
 
     if dry_run:
         for rec in records:
@@ -82,6 +77,18 @@ async def process_records(
                         provider="sqlite_cache",
                         outcome="cache_hit",
                         detail="Validierte Datei aus dem Cache wiederverwendet.",
+                    )
+                )
+                results.append(result)
+                continue
+            if cached is not None and cached.status == RetrievalStatus.NOT_FOUND:
+                result.status = RetrievalStatus.NOT_FOUND
+                result.attempts.append(
+                    AttemptLog(
+                        stage=1,
+                        provider="sqlite_cache",
+                        outcome="negative_cache_hit",
+                        detail="Kein Treffer im noch gültigen Negativ-Cache.",
                     )
                 )
                 results.append(result)
@@ -203,6 +210,13 @@ async def process_records(
                     result.status = RetrievalStatus.ERROR
                 else:
                     result.status = RetrievalStatus.NOT_FOUND
+                    if settings.negative_cache_ttl_days > 0:
+                        await cache.put(
+                            cache_key,
+                            RetrievalStatus.NOT_FOUND,
+                            expires_at=datetime.now(UTC)
+                            + timedelta(days=settings.negative_cache_ttl_days),
+                        )
             results.append(result)
     return results
 

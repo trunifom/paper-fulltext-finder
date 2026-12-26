@@ -1,0 +1,21 @@
+"""Provider factory for the enabled retrieval stages."""
+
+from __future__ import annotations
+
+from fulltext_retriever.config import Settings
+from fulltext_retriever.providers.base import BaseProvider
+from fulltext_retriever.providers.stage2_open_apis import (
+    CoreV3Provider,
+    OpenAlexProvider,
+    UnpaywallProvider,
+)
+
+
+def build_default_providers(settings: Settings) -> list[BaseProvider]:
+    """Create configured providers in cascade order."""
+    providers: list[BaseProvider] = []
+    if 2 in settings.enabled_stages:
+        providers.extend((UnpaywallProvider(), OpenAlexProvider()))
+        if settings.core_api_key:
+            providers.append(CoreV3Provider())
+    return providers

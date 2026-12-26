@@ -5,9 +5,13 @@ from __future__ import annotations
 from fulltext_retriever.config import Settings
 from fulltext_retriever.providers.base import BaseProvider
 from fulltext_retriever.providers.stage2_open_apis import (
+    ArxivProvider,
     CoreV3Provider,
+    EuropePmcChainProvider,
     OpenAlexProvider,
+    OpenResearchEuropeOaiProvider,
     UnpaywallProvider,
+    ZenodoProvider,
 )
 
 
@@ -18,4 +22,12 @@ def build_default_providers(settings: Settings) -> list[BaseProvider]:
         providers.extend((UnpaywallProvider(), OpenAlexProvider()))
         if settings.core_api_key:
             providers.append(CoreV3Provider())
+        providers.extend(
+            (
+                EuropePmcChainProvider(),
+                ArxivProvider(),
+                ZenodoProvider(),
+                OpenResearchEuropeOaiProvider(),
+            )
+        )
     return providers

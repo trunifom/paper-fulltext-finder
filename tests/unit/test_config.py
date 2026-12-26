@@ -58,3 +58,27 @@ def test_invalid_toml_settings_raise_configuration_error(
 
     with pytest.raises(ConfigurationError, match="ungültige Einstellungen"):
         Settings.from_profile(profile)
+
+
+def test_settings_load_domain_rate_limits(tmp_path: Path) -> None:
+    rate_limits = tmp_path / "rate_limits.toml"
+    rate_limits.write_text(
+        '[domains."api.example.org"]\nrequests_per_second = 0.25\nmax_parallel = 2\n',
+        encoding="utf-8",
+    )
+
+    settings = Settings.from_profile(None, rate_limits)
+
+    assert settings.domain_rate_limits["api.example.org"].requests_per_second == 0.25
+    assert settings.domain_rate_limits["api.example.org"].max_parallel == 2
+
+
+def test_invalid_domain_rate_limit_raises_configuration_error(tmp_path: Path) -> None:
+    rate_limits = tmp_path / "rate_limits.toml"
+    rate_limits.write_text(
+        '[domains."api.example.org"]\nrequests_per_second = 0\nmax_parallel = 0\n',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigurationError, match="Rate-Limit-Profil"):
+        Settings.from_profile(None, rate_limits)

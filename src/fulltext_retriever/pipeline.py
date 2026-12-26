@@ -254,7 +254,7 @@ async def _download_pdf(
     temp_path = target_path.with_name(f".{target_path.name}.{uuid4().hex}.part")
 
     try:
-        async with client.stream(candidate.url) as response:
+        async with client.stream(candidate.url, headers=candidate.request_headers) as response:
             response.raise_for_status()
             with temp_path.open("wb") as output:
                 async for chunk in response.aiter_bytes():

@@ -43,6 +43,7 @@ class RetrievalCandidate(BaseModel):
     content_kind: str = "pdf"  # "pdf" | "xml" | "html"
     license_hint: str | None = None
     note: str | None = None
+    request_headers: dict[str, str] = Field(default_factory=dict, exclude=True, repr=False)
 
 
 class AttemptLog(BaseModel):

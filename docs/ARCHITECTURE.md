@@ -4,24 +4,31 @@ Die Pipeline verarbeitet Eingaben (`CSV`, `RIS`, `BibTeX`) asynchron mit `httpx`
 und striktem Per-Domain-Rate-Limiting. Jeder Treffer durchlaeuft vor der Speicherung
 eine strukturelle Validierung (`Content-Type`, Magic Bytes, `pikepdf`/`qpdf`).
 
-## Implementierter Startumfang
+## Laufzeitverhalten
 
-Der aktuelle Durchlauf prueft zuerst positive SQLite-Treffer und ruft danach
-Unpaywall als ersten Live-Provider auf. PDF-Antworten werden gestreamt, strukturell
-validiert und bei Erfolg deterministisch gespeichert; ungueltige Antworten landen
-im Quarantaene-Ordner. Unpaywall erfordert eine gesetzte `CONTACT_EMAIL`.
-Weitere Provider, XML-Verarbeitung, Negativ-Cache und Zotero-Staging sind noch nicht
-in den Retrieval-Durchlauf eingebunden.
+Der Durchlauf prueft zuerst den positiven und negativen SQLite-Cache und fragt
+anschliessend die Provider der aktivierten Stufen in Kaskadenreihenfolge ab.
+PDFs werden gestreamt, strukturell validiert und deterministisch gespeichert;
+unbrauchbare Antworten kommen in Quarantaene. API-Ausnahmen werden je Provider
+protokolliert, ohne den restlichen Batch abzubrechen. Die Pipeline speichert
+derzeit PDF-Dateien; XML-APIs werden nur zur Metadaten-/Link-Ermittlung genutzt.
+
+Die Rate-Limits werden aus `config/rate_limits.toml` geladen. Fehlt diese lokale,
+nicht einzucheckende Datei, dient `config/rate_limits.example.toml` als Vorlage.
+Pro Host gelten damit sowohl die Anfragerate als auch die maximale Parallelitaet.
+Secrets bleiben ausschliesslich in Request-Headern bzw. API-Parametern und werden
+nicht in Kandidatenberichte serialisiert.
 
 1. **Stufe 1 — Lokaler Cache & Snapshot (`stage1_snapshot.py`)**
    SQLite-Treffer-/Negativ-Cache pruefen; bei sehr hohem Volumen (>100.000 DOIs/Tag)
    optionalen lokalen Unpaywall-CC0-Snapshot abfragen.
 2. **Stufe 2 — Offene Volltext- & XML-APIs (`stage2_open_apis.py`)**
-   OpenAlex (Singleton-DOI-Lookup gratis; Feb. 2026 Kreditmodell mit `X-RateLimit-Reset`),
-   Unpaywall (<=100.000/Tag), CORE API v3 (Key faktisch fuer `fullText` noetig),
-   arXiv (1 req/3 s), Open Research Europe (`oai_openaire_jats`), Zenodo (30 req/min)
-   sowie Biomed-Kette: Europe PMC -> PMC OAI-PMH (seriell, `gzip/deflate`) ->
-   NCBI eFetch (False-200-XML abfangen!) -> PMC HTML.
+   Unpaywall, OpenAlex und CORE v3 sowie Europe PMC (exakter DOI/PMCID-Abgleich,
+   nur explizit Open Access), arXiv (validierte ID ueber die offizielle Atom-API),
+   Zenodo (exakter DOI und PDF-Datei). Open Research Europe ist fuer einzelne
+   OAI-PMH-IDs mit konfiguriertem `oai_openaire_jats`-Endpunkt verfuegbar; es findet
+   kein ungezieltes Harvesting statt. API- und Dateiantworten werden im
+   Downloadpfad weiterhin auf echte PDF-Signaturen geprueft.
 3. **Stufe 3 — Preprint- & Versions-Matching (`stage3_preprints.py`)**
    DBLP (1-2 s Pause), Semantic Scholar (`POST /paper/batch` bis 500 IDs/Call),
    OpenAIRE Graph V4 (Cursor-Paging), DataCite Event Data (`IsVersionOf`/`IsIdenticalTo`),

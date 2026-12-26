@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
-from urllib.parse import quote
+import re
+import xml.etree.ElementTree as ElementTree
+from urllib.parse import quote, urljoin, urlparse
 
 from fulltext_retriever.config import Settings
 from fulltext_retriever.exceptions import ProviderNotConfiguredError
 from fulltext_retriever.http.client import PoliteHttpClient
 from fulltext_retriever.models import ReferenceRecord, RetrievalCandidate
 from fulltext_retriever.providers.base import BaseProvider
+
+_ATOM_NS = "{http://www.w3.org/2005/Atom}"
 
 
 class UnpaywallProvider(BaseProvider):
@@ -153,7 +157,7 @@ class CoreV3Provider(BaseProvider):
 
 
 class EuropePmcChainProvider(BaseProvider):
-    """Stub: Europe PMC -> PMC OAI-PMH (seriell, gzip) -> NCBI eFetch -> PMC HTML."""
+    """Find an exact, explicitly open-access Europe PMC/PMC record."""
 
     stage = 2
     name = "europepmc_chain"
@@ -164,5 +168,300 @@ class EuropePmcChainProvider(BaseProvider):
         client: PoliteHttpClient,
         settings: Settings,
     ) -> list[RetrievalCandidate]:
-        # TODO: Fallback-Kette inkl. HTTP-200-Metadaten-XML-Pruefung implementieren
+        pmcid = _normalize_pmcid(record.pmcid)
+        doi = _normalize_doi(record.doi)
+        if pmcid is None and doi is None:
+            return []
+
+        query = f"EXT_ID:PMC{pmcid}" if pmcid else f'DOI:"{doi}"'
+        response = await client.get(
+            "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
+            params={"query": query, "format": "json", "resultType": "core", "pageSize": 5},
+        )
+        if response.status_code == 404:
+            return []
+        response.raise_for_status()
+
+        payload = response.json()
+        results = (
+            payload.get("resultList", {}).get("result", []) if isinstance(payload, dict) else []
+        )
+        matching = [
+            item
+            for item in results
+            if isinstance(item, dict)
+            and _normalize_pmcid(item.get("pmcid")) is not None
+            and (pmcid is None or _normalize_pmcid(item.get("pmcid")) == pmcid)
+            and (doi is None or _normalize_doi(item.get("doi")) == doi)
+            and _is_open_access(item.get("isOpenAccess"))
+        ]
+        if not matching:
+            return []
+
+        matched_pmcid = _normalize_pmcid(matching[0].get("pmcid"))
+        if matched_pmcid is None:
+            return []
+        license_hint = matching[0].get("license")
+        return [
+            RetrievalCandidate(
+                stage=self.stage,
+                provider=self.name,
+                url=f"https://europepmc.org/articles/PMC{matched_pmcid}?pdf=render",
+                content_kind="pdf",
+                license_hint=license_hint,
+                note="Europe PMC/Open Access article",
+            ),
+            RetrievalCandidate(
+                stage=self.stage,
+                provider=self.name,
+                url=f"https://pmc.ncbi.nlm.nih.gov/articles/PMC{matched_pmcid}/pdf/",
+                content_kind="pdf",
+                license_hint=license_hint,
+                note="PMC PDF fallback for a Europe PMC open-access record",
+            ),
+        ]
+
+
+class ArxivProvider(BaseProvider):
+    """Resolve an arXiv identifier through the official Atom API."""
+
+    stage = 2
+    name = "arxiv"
+
+    async def find_candidates(
+        self,
+        record: ReferenceRecord,
+        client: PoliteHttpClient,
+        settings: Settings,
+    ) -> list[RetrievalCandidate]:
+        arxiv_id = _normalize_arxiv_id(record.arxiv_id)
+        if arxiv_id is None:
+            return []
+        response = await client.get(
+            "https://export.arxiv.org/api/query",
+            params={"id_list": arxiv_id, "max_results": 1},
+        )
+        if response.status_code == 404:
+            return []
+        response.raise_for_status()
+        try:
+            root = ElementTree.fromstring(response.content)
+        except ElementTree.ParseError as exc:
+            raise ValueError("arXiv API hat kein gueltiges Atom-XML geliefert.") from exc
+
+        entry = root.find(f"{_ATOM_NS}entry")
+        if entry is None:
+            return []
+        entry_id = entry.findtext(f"{_ATOM_NS}id", default="")
+        if _normalize_arxiv_id(entry_id.rsplit("/", 1)[-1]) != arxiv_id:
+            return []
+
+        pdf_url = next(
+            (
+                link.attrib.get("href", "")
+                for link in entry.findall(f"{_ATOM_NS}link")
+                if link.attrib.get("title", "").casefold() == "pdf"
+                or link.attrib.get("type", "").casefold() == "application/pdf"
+            ),
+            "",
+        )
+        if not pdf_url:
+            pdf_url = f"https://arxiv.org/pdf/{quote(arxiv_id, safe='/')}"
+        parsed_pdf_url = urlparse(pdf_url)
+        if parsed_pdf_url.scheme != "https" or parsed_pdf_url.hostname not in {
+            "arxiv.org",
+            "export.arxiv.org",
+        }:
+            return []
+        return [
+            RetrievalCandidate(
+                stage=self.stage,
+                provider=self.name,
+                url=pdf_url,
+                content_kind="pdf",
+                license_hint="arXiv distribution terms",
+            )
+        ]
+
+
+class ZenodoProvider(BaseProvider):
+    """Search published Zenodo records and return exact-DOI PDF files only."""
+
+    stage = 2
+    name = "zenodo"
+
+    async def find_candidates(
+        self,
+        record: ReferenceRecord,
+        client: PoliteHttpClient,
+        settings: Settings,
+    ) -> list[RetrievalCandidate]:
+        doi = _normalize_doi(record.doi)
+        if doi is None:
+            return []
+        headers = (
+            {"Authorization": f"Bearer {settings.zenodo_api_token}"}
+            if settings.zenodo_api_token
+            else {}
+        )
+        response = await client.get(
+            "https://zenodo.org/api/records",
+            params={"q": f'doi:"{doi}"', "size": 5, "sort": "bestmatch"},
+            headers=headers,
+        )
+        if response.status_code == 404:
+            return []
+        response.raise_for_status()
+        payload = response.json()
+        hits = payload.get("hits", {}).get("hits", []) if isinstance(payload, dict) else []
+
+        candidates: list[RetrievalCandidate] = []
+        for hit in hits:
+            if not isinstance(hit, dict) or _normalize_doi(hit.get("doi")) != doi:
+                continue
+            metadata = hit.get("metadata") or {}
+            license_data = metadata.get("license") or {}
+            license_id = license_data.get("id") if isinstance(license_data, dict) else None
+            for file in hit.get("files") or []:
+                if not isinstance(file, dict):
+                    continue
+                key = str(file.get("key", ""))
+                if not key.casefold().endswith(".pdf"):
+                    continue
+                links = file.get("links") or {}
+                download_url = links.get("self") or links.get("content")
+                if (
+                    not isinstance(download_url, str)
+                    or urlparse(download_url).scheme != "https"
+                    or urlparse(download_url).hostname != "zenodo.org"
+                ):
+                    continue
+                candidates.append(
+                    RetrievalCandidate(
+                        stage=self.stage,
+                        provider=self.name,
+                        url=download_url,
+                        content_kind="pdf",
+                        license_hint=license_id,
+                    )
+                )
+        return candidates
+
+
+class OpenResearchEuropeOaiProvider(BaseProvider):
+    """Retrieve one explicitly identified Open Research Europe OAI-PMH record."""
+
+    stage = 2
+    name = "open_research_europe"
+
+    async def find_candidates(
+        self,
+        record: ReferenceRecord,
+        client: PoliteHttpClient,
+        settings: Settings,
+    ) -> list[RetrievalCandidate]:
+        endpoint = settings.open_research_europe_oai_endpoint
+        identifier = record.source_id
+        if not endpoint or not identifier or not identifier.startswith("oai:"):
+            return []
+
+        response = await client.get(
+            endpoint,
+            params={
+                "verb": "GetRecord",
+                "identifier": identifier,
+                "metadataPrefix": "oai_openaire_jats",
+            },
+        )
+        if response.status_code == 404:
+            return []
+        response.raise_for_status()
+        return _extract_pdf_candidates(
+            response.content,
+            provider=self.name,
+            base_url=endpoint,
+            allowed_hosts={urlparse(endpoint).hostname or ""},
+        )
+
+
+def _normalize_doi(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    doi = value.strip().casefold()
+    for prefix in ("https://doi.org/", "http://doi.org/", "doi:"):
+        if doi.startswith(prefix):
+            doi = doi[len(prefix) :]
+            break
+    return doi or None
+
+
+def _normalize_pmcid(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(r"(?:PMC)?(\d+)", value.strip(), flags=re.IGNORECASE)
+    return match.group(1) if match else None
+
+
+def _normalize_arxiv_id(value: str | None) -> str | None:
+    if not value:
+        return None
+    arxiv_id = value.strip().removeprefix("arXiv:").strip()
+    arxiv_id = re.sub(r"v\d+$", "", arxiv_id, flags=re.IGNORECASE)
+    if re.fullmatch(r"(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})", arxiv_id):
+        return arxiv_id
+    return None
+
+
+def _is_open_access(value: object) -> bool:
+    return value is True or (isinstance(value, str) and value.casefold() in {"y", "yes", "true"})
+
+
+def _extract_pdf_candidates(
+    xml_content: bytes,
+    provider: str,
+    base_url: str,
+    allowed_hosts: set[str],
+) -> list[RetrievalCandidate]:
+    root = ElementTree.fromstring(xml_content)
+
+    if not any(element.tag.rsplit("}", 1)[-1].casefold() == "article" for element in root.iter()):
         return []
+
+    candidates: list[RetrievalCandidate] = []
+    seen: set[str] = set()
+    for element in root.iter():
+        attributes = {
+            key.rsplit("}", 1)[-1].casefold(): value for key, value in element.attrib.items()
+        }
+        href = attributes.get("href")
+        if not href:
+            continue
+        media_type = (
+            attributes.get("content-type")
+            or attributes.get("mimetype")
+            or attributes.get("format")
+            or ""
+        ).casefold()
+        if "pdf" not in media_type and not urlparse(href).path.casefold().endswith(".pdf"):
+            continue
+        url = urljoin(base_url, href)
+        parsed = urlparse(url)
+        if parsed.scheme != "https" or not parsed.hostname:
+            continue
+        if not any(
+            parsed.hostname == host or parsed.hostname.endswith(f".{host}")
+            for host in allowed_hosts
+        ):
+            continue
+        if url in seen:
+            continue
+        seen.add(url)
+        candidates.append(
+            RetrievalCandidate(
+                stage=2,
+                provider=provider,
+                url=url,
+                content_kind="pdf",
+            )
+        )
+    return candidates

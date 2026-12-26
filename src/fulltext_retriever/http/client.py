@@ -23,7 +23,16 @@ class PoliteHttpClient:
         rate_limiter: DomainRateLimiter | None = None,
     ) -> None:
         self._settings = settings
-        self._limiter = rate_limiter or DomainRateLimiter()
+        self._limiter = rate_limiter or DomainRateLimiter(
+            rates_per_domain={
+                domain: limit.requests_per_second
+                for domain, limit in settings.domain_rate_limits.items()
+            },
+            max_parallel_by_domain={
+                domain: limit.max_parallel for domain, limit in settings.domain_rate_limits.items()
+            },
+            default_max_parallel=settings.max_concurrency,
+        )
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(settings.request_timeout_s),
             follow_redirects=True,
@@ -41,32 +50,47 @@ class PoliteHttpClient:
 
     async def get(self, url: str, **kwargs: object) -> httpx.Response:
         host = urlparse(url).hostname or ""
-        if host:
-            await self._limiter.wait_turn(host)
-        response = await self._client.get(url, **kwargs)  # type: ignore[arg-type]
+        async with self._limiter.request_slot(host):
+            response = await self._client.get(url, **kwargs)  # type: ignore[arg-type]
         if response.status_code == 429:
             retry_after = parse_retry_after_seconds(response.headers)
+            if host.lower() == "web.archive.org" and retry_after is not None:
+                retry_after = max(60.0, retry_after)
             raise RateLimitError(f"HTTP 429 von {host}", retry_after_s=retry_after)
         return response
 
     async def post(self, url: str, **kwargs: object) -> httpx.Response:
         host = urlparse(url).hostname or ""
-        if host:
-            await self._limiter.wait_turn(host)
-        response = await self._client.post(url, **kwargs)  # type: ignore[arg-type]
+        async with self._limiter.request_slot(host):
+            response = await self._client.post(url, **kwargs)  # type: ignore[arg-type]
         if response.status_code == 429:
             retry_after = parse_retry_after_seconds(response.headers)
+            if host.lower() == "web.archive.org" and retry_after is not None:
+                retry_after = max(60.0, retry_after)
+            raise RateLimitError(f"HTTP 429 von {host}", retry_after_s=retry_after)
+        return response
+
+    async def head(self, url: str, **kwargs: object) -> httpx.Response:
+        host = urlparse(url).hostname or ""
+        async with self._limiter.request_slot(host):
+            response = await self._client.head(url, **kwargs)  # type: ignore[arg-type]
+        if response.status_code == 429:
+            retry_after = parse_retry_after_seconds(response.headers)
+            if host.lower() == "web.archive.org" and retry_after is not None:
+                retry_after = max(60.0, retry_after)
             raise RateLimitError(f"HTTP 429 von {host}", retry_after_s=retry_after)
         return response
 
     @asynccontextmanager
     async def stream(self, url: str, **kwargs: object) -> AsyncIterator[httpx.Response]:
         host = urlparse(url).hostname or ""
-        if host:
-            await self._limiter.wait_turn(host)
-
-        async with self._client.stream("GET", url, **kwargs) as response:  # type: ignore[arg-type]
+        async with (
+            self._limiter.request_slot(host),
+            self._client.stream("GET", url, **kwargs) as response,  # type: ignore[arg-type]
+        ):
             if response.status_code == 429:
                 retry_after = parse_retry_after_seconds(response.headers)
+                if host.lower() == "web.archive.org" and retry_after is not None:
+                    retry_after = max(60.0, retry_after)
                 raise RateLimitError(f"HTTP 429 von {host}", retry_after_s=retry_after)
             yield response

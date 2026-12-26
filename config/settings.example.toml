@@ -33,6 +33,10 @@ request_timeout_s = 30.0
 negative_cache_ttl_days = 14
 # Maximale parallele Gesamt-Tasks (Domain-Limits greifen zusaetzlich pro Host)
 max_concurrency = 6
+# Optional: vollständige URL eines OAI-PMH-Endpunkts mit OpenAIRE-JATS-Unterstützung
+open_research_europe_oai_endpoint = ""
+# Wayback nur für bekannte OA-Repositorien abfragen, niemals für Verlags-/Paywall-Hosts
+wayback_allowed_domains = ["arxiv.org", "europepmc.org", "ncbi.nlm.nih.gov", "zenodo.org"]
 
 [validation]
 min_pdf_bytes = 2048

@@ -9,8 +9,12 @@ from fulltext_retriever.http.client import PoliteHttpClient
 from fulltext_retriever.models import ReferenceRecord
 from fulltext_retriever.providers.registry import build_default_providers
 from fulltext_retriever.providers.stage2_open_apis import (
+    ArxivProvider,
     CoreV3Provider,
+    EuropePmcChainProvider,
     OpenAlexProvider,
+    OpenResearchEuropeOaiProvider,
+    ZenodoProvider,
 )
 
 
@@ -107,11 +111,186 @@ async def test_core_is_not_called_without_api_key(tmp_path: Path) -> None:
     assert candidates == []
 
 
+@pytest.mark.asyncio
+async def test_europe_pmc_returns_only_exact_open_access_pmc_record(
+    tmp_path: Path,
+) -> None:
+    with respx.mock as router:
+        route = router.get("https://www.ebi.ac.uk/europepmc/webservices/rest/search").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "resultList": {
+                        "result": [
+                            {
+                                "doi": "10.1000/example",
+                                "pmcid": "PMC12345",
+                                "isOpenAccess": "Y",
+                                "license": "cc-by",
+                            },
+                            {
+                                "doi": "10.1000/unrelated",
+                                "pmcid": "PMC99999",
+                                "isOpenAccess": "Y",
+                            },
+                        ]
+                    }
+                },
+            )
+        )
+        async with PoliteHttpClient(_settings(tmp_path)) as client:
+            candidates = await EuropePmcChainProvider().find_candidates(
+                _record(), client, _settings(tmp_path)
+            )
+
+    assert route.call_count == 1
+    assert [candidate.url for candidate in candidates] == [
+        "https://europepmc.org/articles/PMC12345?pdf=render",
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC12345/pdf/",
+    ]
+    assert all(candidate.license_hint == "cc-by" for candidate in candidates)
+
+
+@pytest.mark.asyncio
+async def test_europe_pmc_rejects_non_open_access_or_different_doi(tmp_path: Path) -> None:
+    with respx.mock:
+        respx.get("https://www.ebi.ac.uk/europepmc/webservices/rest/search").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "resultList": {
+                        "result": [
+                            {
+                                "doi": "10.1000/other",
+                                "pmcid": "PMC12345",
+                                "isOpenAccess": "Y",
+                            },
+                            {
+                                "doi": "10.1000/example",
+                                "pmcid": "PMC54321",
+                                "isOpenAccess": "N",
+                            },
+                        ]
+                    }
+                },
+            )
+        )
+        async with PoliteHttpClient(_settings(tmp_path)) as client:
+            candidates = await EuropePmcChainProvider().find_candidates(
+                _record(), client, _settings(tmp_path)
+            )
+
+    assert candidates == []
+
+
+@pytest.mark.asyncio
+async def test_arxiv_resolves_exact_identifier_and_pdf_link(tmp_path: Path) -> None:
+    xml = (
+        '<feed xmlns="http://www.w3.org/2005/Atom">'
+        "<entry><id>https://arxiv.org/abs/2101.12345v2</id>"
+        '<link title="pdf" href="https://arxiv.org/pdf/2101.12345v2"/>'
+        "</entry></feed>"
+    )
+    record = ReferenceRecord(source_file="test.ris", arxiv_id="arXiv:2101.12345v2")
+    with respx.mock as router:
+        route = router.get("https://export.arxiv.org/api/query").mock(
+            return_value=httpx.Response(200, text=xml)
+        )
+        async with PoliteHttpClient(_settings(tmp_path)) as client:
+            candidates = await ArxivProvider().find_candidates(record, client, _settings(tmp_path))
+
+    assert route.call_count == 1
+    assert len(candidates) == 1
+    assert candidates[0].url == "https://arxiv.org/pdf/2101.12345v2"
+
+
+@pytest.mark.asyncio
+async def test_zenodo_returns_only_exact_doi_pdf_file(tmp_path: Path) -> None:
+    with respx.mock as router:
+        route = router.get("https://zenodo.org/api/records").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "hits": {
+                        "hits": [
+                            {
+                                "doi": "10.1000/example",
+                                "metadata": {"license": {"id": "cc-by-4.0"}},
+                                "files": [
+                                    {
+                                        "key": "fulltext.pdf",
+                                        "links": {
+                                            "self": "https://zenodo.org/api/records/1/files/fulltext.pdf"
+                                        },
+                                    },
+                                    {
+                                        "key": "metadata.xml",
+                                        "links": {
+                                            "self": "https://zenodo.org/api/records/1/files/metadata.xml"
+                                        },
+                                    },
+                                ],
+                            },
+                            {
+                                "doi": "10.1000/other",
+                                "files": [
+                                    {
+                                        "key": "wrong.pdf",
+                                        "links": {"self": "https://zenodo.org/wrong.pdf"},
+                                    }
+                                ],
+                            },
+                        ]
+                    }
+                },
+            )
+        )
+        async with PoliteHttpClient(_settings(tmp_path)) as client:
+            candidates = await ZenodoProvider().find_candidates(
+                _record(), client, _settings(tmp_path)
+            )
+
+    assert route.call_count == 1
+    assert len(candidates) == 1
+    assert candidates[0].url.endswith("/fulltext.pdf")
+    assert candidates[0].license_hint == "cc-by-4.0"
+
+
+@pytest.mark.asyncio
+async def test_open_research_europe_oai_parses_one_identified_pdf(tmp_path: Path) -> None:
+    settings = _settings(
+        tmp_path,
+        open_research_europe_oai_endpoint="https://oai.example.org/oai",
+    )
+    record = ReferenceRecord(source_file="test.ris", source_id="oai:example:123")
+    xml = (
+        '<record xmlns:xlink="http://www.w3.org/1999/xlink">'
+        '<metadata><article><self-uri content-type="application/pdf" '
+        'xlink:href="https://oai.example.org/files/article.pdf"/></article></metadata></record>'
+    )
+    with respx.mock as router:
+        route = router.get("https://oai.example.org/oai").mock(
+            return_value=httpx.Response(200, text=xml)
+        )
+        async with PoliteHttpClient(settings) as client:
+            candidates = await OpenResearchEuropeOaiProvider().find_candidates(
+                record, client, settings
+            )
+
+    assert route.call_count == 1
+    assert len(candidates) == 1
+    assert candidates[0].url == "https://oai.example.org/files/article.pdf"
+
+
 def test_provider_factory_respects_enabled_stages_and_api_key(tmp_path: Path) -> None:
     settings = _settings(tmp_path, enabled_stages=[1, 2])
     assert [provider.name for provider in build_default_providers(settings)] == [
         "unpaywall",
         "openalex",
+        "europepmc_chain",
+        "arxiv",
+        "zenodo",
+        "open_research_europe",
     ]
 
     keyed_settings = _settings(tmp_path, enabled_stages=[2], core_api_key="test-key")
@@ -119,6 +298,10 @@ def test_provider_factory_respects_enabled_stages_and_api_key(tmp_path: Path) ->
         "unpaywall",
         "openalex",
         "core_v3",
+        "europepmc_chain",
+        "arxiv",
+        "zenodo",
+        "open_research_europe",
     ]
 
     assert build_default_providers(_settings(tmp_path, enabled_stages=[1])) == []

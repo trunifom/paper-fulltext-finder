@@ -110,6 +110,10 @@ async def test_process_records_uses_negative_cache_for_not_found(tmp_path: Path)
         openalex = router.get(f"https://api.openalex.org/works/https://doi.org/{doi}").mock(
             return_value=httpx.Response(404)
         )
+        router.get("https://www.ebi.ac.uk/europepmc/webservices/rest/search").mock(
+            return_value=httpx.Response(404)
+        )
+        router.get("https://zenodo.org/api/records").mock(return_value=httpx.Response(404))
         first = await process_records([_record(doi)], _settings(tmp_path))
         second = await process_records([_record(doi)], _settings(tmp_path))
 

@@ -6,7 +6,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from pydantic import Field
+from pydantic import BaseModel, Field
 from pydantic import ValidationError as PydanticValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -50,6 +50,8 @@ _PROFILE_SECTION_MAP: dict[str, dict[str, str]] = {
         "request_timeout_s": "request_timeout_s",
         "negative_cache_ttl_days": "negative_cache_ttl_days",
         "max_concurrency": "max_concurrency",
+        "wayback_allowed_domains": "wayback_allowed_domains",
+        "open_research_europe_oai_endpoint": "open_research_europe_oai_endpoint",
     },
     "validation": {
         "min_pdf_bytes": "min_pdf_bytes",
@@ -62,6 +64,13 @@ _PROFILE_SECTION_MAP: dict[str, dict[str, str]] = {
         "respect_publisher_bulk_bans": "respect_publisher_bulk_bans",
     },
 }
+
+
+class DomainRateLimit(BaseModel):
+    """Configurable request budget for one remote host."""
+
+    requests_per_second: float = Field(gt=0)
+    max_parallel: int = Field(default=1, ge=1)
 
 
 class Settings(BaseSettings):
@@ -82,6 +91,7 @@ class Settings(BaseSettings):
     ncbi_api_key: str | None = None
     ncbi_tool: str = "fulltext-retriever"
     zenodo_api_token: str | None = None
+    open_research_europe_oai_endpoint: str | None = None
 
     # Stufe 3: Preprints / Graph
     semantic_scholar_api_key: str | None = None
@@ -117,9 +127,18 @@ class Settings(BaseSettings):
     request_timeout_s: float = 30.0
     max_concurrency: int = 6
     negative_cache_ttl_days: int = Field(default=14, ge=0)
+    domain_rate_limits: dict[str, DomainRateLimit] = Field(default_factory=dict)
     enabled_stages: list[int] = Field(default_factory=lambda: [1, 2, 3, 4, 5, 7])
     enable_browser_fallback: bool = False
     unpaywall_snapshot_path: Path | None = None
+    wayback_allowed_domains: list[str] = Field(
+        default_factory=lambda: [
+            "arxiv.org",
+            "europepmc.org",
+            "ncbi.nlm.nih.gov",
+            "zenodo.org",
+        ]
+    )
 
     # Compliance-Schalter (bewusst strikt)
     allow_shadow_libraries: bool = False
@@ -133,8 +152,9 @@ class Settings(BaseSettings):
     def from_profile(
         cls,
         profile_path: Path | None = Path("config/settings.toml"),
+        rate_limits_path: Path | None = Path("config/rate_limits.toml"),
     ) -> Settings:
-        """Load a TOML profile, with environment values taking precedence."""
+        """Load TOML profiles, with environment values taking precedence."""
         profile: dict[str, Any] = {}
         if profile_path is not None and profile_path.is_file():
             try:
@@ -143,6 +163,31 @@ class Settings(BaseSettings):
             except (OSError, tomllib.TOMLDecodeError) as exc:
                 raise ConfigurationError(
                     f"Konfigurationsprofil kann nicht gelesen werden: {profile_path}"
+                ) from exc
+
+        rate_limits: dict[str, DomainRateLimit] = {}
+        rate_profile_path = rate_limits_path
+        if (
+            rate_profile_path is not None
+            and not rate_profile_path.is_file()
+            and rate_profile_path == Path("config/rate_limits.toml")
+        ):
+            rate_profile_path = Path("config/rate_limits.example.toml")
+        if rate_profile_path is not None and rate_profile_path.is_file():
+            try:
+                with rate_profile_path.open("rb") as stream:
+                    rate_profile = tomllib.load(stream)
+                domains = rate_profile.get("domains", {})
+                if not isinstance(domains, dict):
+                    raise ConfigurationError("Der Abschnitt [domains] muss eine TOML-Tabelle sein.")
+                rate_limits = {
+                    domain.lower(): DomainRateLimit.model_validate(values)
+                    for domain, values in domains.items()
+                }
+            except (OSError, tomllib.TOMLDecodeError, PydanticValidationError) as exc:
+                raise ConfigurationError(
+                    f"Rate-Limit-Profil kann nicht gelesen oder validiert werden: "
+                    f"{rate_profile_path}"
                 ) from exc
 
         profile_values = _flatten_profile(profile)
@@ -156,6 +201,8 @@ class Settings(BaseSettings):
                     if key not in environment_settings.model_fields_set
                 }
             )
+            if "domain_rate_limits" not in environment_settings.model_fields_set:
+                merged_values["domain_rate_limits"] = rate_limits
             return cls.model_validate(merged_values)
         except PydanticValidationError as exc:
             raise ConfigurationError(

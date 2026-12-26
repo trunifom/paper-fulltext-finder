@@ -8,6 +8,7 @@ import pytest
 import respx
 
 from fulltext_retriever.config import Settings
+from fulltext_retriever.exceptions import RateLimitError
 from fulltext_retriever.http.client import PoliteHttpClient
 from fulltext_retriever.http.headers import (
     extract_signposting_links,
@@ -97,3 +98,37 @@ async def test_stream_strips_credentials_on_cross_origin_redirect(tmp_path: Path
     assert api_route.calls[0].request.headers["X-ELS-APIKey"] == "secret-key"
     assert "X-ELS-APIKey" not in file_route.calls[0].request.headers
     assert file_route.calls[0].request.headers["Accept"] == "application/pdf"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("retry_after", "expected_delay"),
+    [(None, 60.0), ("12", 60.0), ("120", 120.0)],
+)
+async def test_wayback_429_enforces_minimum_cooldown(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    retry_after: str | None,
+    expected_delay: float,
+) -> None:
+    settings = Settings(
+        cache_db=tmp_path / "cache.sqlite",
+        pdf_dir=tmp_path / "pdf",
+    )
+    delays: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        delays.append(delay)
+
+    monkeypatch.setattr("fulltext_retriever.http.client.asyncio.sleep", fake_sleep)
+    headers = {"Retry-After": retry_after} if retry_after is not None else {}
+    with respx.mock:
+        respx.get("https://web.archive.org/cdx/search/cdx").mock(
+            return_value=httpx.Response(429, headers=headers)
+        )
+        async with PoliteHttpClient(settings) as client:
+            with pytest.raises(RateLimitError) as exc_info:
+                await client.get("https://web.archive.org/cdx/search/cdx")
+
+    assert exc_info.value.retry_after_s == expected_delay
+    assert delays == [expected_delay]

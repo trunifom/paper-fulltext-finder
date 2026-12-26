@@ -82,6 +82,11 @@ requests_per_second = 2.5
 max_parallel = 1
 note = "Wiley TDM API: max. 3 req/s, nur Journals."
 
+[domains."doi.org"]
+requests_per_second = 1.0
+max_parallel = 1
+note = "DOI-Content-Negotiation und FAIR Signposting; Einzelabfragen."
+
 [domains."api.elsevier.com"]
 requests_per_second = 1.0
 max_parallel = 1

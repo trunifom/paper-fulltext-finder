@@ -20,6 +20,8 @@ from fulltext_retriever.providers.stage3_preprints import (
     SemanticScholarProvider,
 )
 from fulltext_retriever.providers.stage4_publisher_tdm import PublisherTdmProvider
+from fulltext_retriever.providers.stage5_signposting import SignpostingProvider
+from fulltext_retriever.providers.stage7_archive import WaybackArchiveProvider
 
 
 def build_default_providers(settings: Settings) -> list[BaseProvider]:
@@ -48,4 +50,8 @@ def build_default_providers(settings: Settings) -> list[BaseProvider]:
         )
     if 4 in settings.enabled_stages:
         providers.append(PublisherTdmProvider())
+    if 5 in settings.enabled_stages:
+        providers.append(SignpostingProvider())
+    if 7 in settings.enabled_stages:
+        providers.append(WaybackArchiveProvider())
     return providers

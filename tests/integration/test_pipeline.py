@@ -48,6 +48,7 @@ def _mock_empty_stage3(router: respx.Router) -> None:
         return_value=httpx.Response(404)
     )
     router.get("https://api.datacite.org/events").mock(return_value=httpx.Response(404))
+    router.head(re.compile(r"https://doi\.org/.*")).mock(return_value=httpx.Response(404))
 
 
 async def test_process_records_downloads_and_caches_valid_pdf(tmp_path: Path) -> None:

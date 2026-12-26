@@ -40,6 +40,8 @@ negative_cache_ttl_days = 14
 max_concurrency = 6
 # Maximale Zahl verwandter DOI-Versionen, die DataCite/OpenAlex nachverfolgen
 max_version_candidates = 5
+# Maximale Zahl der neuesten Wayback-PDF-Aufnahmen je DOI
+max_wayback_candidates = 5
 # Optional: vollständige URL eines OAI-PMH-Endpunkts mit OpenAIRE-JATS-Unterstützung
 open_research_europe_oai_endpoint = ""
 # Wayback nur für bekannte OA-Repositorien abfragen, niemals für Verlags-/Paywall-Hosts

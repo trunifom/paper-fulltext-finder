@@ -44,16 +44,22 @@ nicht in Kandidatenberichte serialisiert.
    vertrauenswuerdige PDF-URLs geprueft. API-Schluessel werden nicht in Kandidatenberichte
    serialisiert; bei domainuebergreifenden PDF-Weiterleitungen werden Auth-Header entfernt.
 5. **Stufe 5 — FAIR Signposting & Content Negotiation (`stage5_signposting.py`)**
-   HTTP-`Link`-Header (RFC 8288) vor HTML-Parsing; `Accept`-Aushandlung via `doi.org`
-   oder INSPIRE-HEP (>=5 s Wartezeit nach HTTP 429).
+   Gezielte DOI-Anfrage an `doi.org` mit `Accept: application/pdf`; RFC-8288-`Link`-Header
+   werden vor einer Dateiannahme ausgewertet. Nur sichere HTTPS-Links mit `rel=item`
+   und `type=application/pdf` werden als Kandidaten verwendet. Eine PDF-ausgehandelte
+   HTTPS-Weiterleitung wird ebenfalls als Kandidat validiert.
 6. **Stufe 6 — Gedrosselter Browser-/Resolver-Fallback (`stage6_browser_fallback.py`)**
    Persistentes Profil (`patchright` / `camoufox`) statt Cookie-Extraktion
    (Chromes App-Bound Encryption v20 bricht naive Extraktoren).
    Ziel-URLs via EZproxy-Praefix oder `libkey.io/libraries/{LibraryID}/openurl`.
 7. **Stufe 7 — Archiv, Validierung & Human-in-the-Loop (`stage7_archive.py`)**
-   Wayback Machine (`id_` Original-Bytes, CDX <=48 req/min), strukturelle Validierung
-   (`pikepdf`), Staging fuer `zotero-attanger` sowie Report fuer Open Access Button
-   und manuelle Autorenanfragen.
+   Wayback-CDX wird ausschliesslich fuer HTTPS-URLs auf der konfigurierten
+   `wayback_allowed_domains`-Allowlist abgefragt; nur exakte HTTP-200-PDF-Aufnahmen
+   werden ueber den `id_`-Replay-Endpunkt angeboten. Die Zahl der Aufnahmen ist mit
+   `max_wayback_candidates` begrenzt; CDX bleibt auf <=48 Anfragen/Minute gedrosselt
+   und ein HTTP 429 loest mindestens 60 Sekunden Wartezeit aus. Danach folgen
+   strukturelle Validierung (`pikepdf`), Zotero-Staging sowie Reports fuer manuelle
+   Nacharbeit.
 
 ## Wichtige Nebenregeln
 

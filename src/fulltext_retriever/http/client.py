@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from urllib.parse import urlparse
@@ -67,9 +68,7 @@ class PoliteHttpClient:
         async with self._limiter.request_slot(host):
             response = await self._client.get(url, **kwargs)  # type: ignore[arg-type]
         if response.status_code == 429:
-            retry_after = parse_retry_after_seconds(response.headers)
-            if host.lower() == "web.archive.org" and retry_after is not None:
-                retry_after = max(60.0, retry_after)
+            retry_after = await self._rate_limit_delay(host, response.headers)
             raise RateLimitError(f"HTTP 429 von {host}", retry_after_s=retry_after)
         return response
 
@@ -78,9 +77,7 @@ class PoliteHttpClient:
         async with self._limiter.request_slot(host):
             response = await self._client.post(url, **kwargs)  # type: ignore[arg-type]
         if response.status_code == 429:
-            retry_after = parse_retry_after_seconds(response.headers)
-            if host.lower() == "web.archive.org" and retry_after is not None:
-                retry_after = max(60.0, retry_after)
+            retry_after = await self._rate_limit_delay(host, response.headers)
             raise RateLimitError(f"HTTP 429 von {host}", retry_after_s=retry_after)
         return response
 
@@ -89,9 +86,7 @@ class PoliteHttpClient:
         async with self._limiter.request_slot(host):
             response = await self._client.head(url, **kwargs)  # type: ignore[arg-type]
         if response.status_code == 429:
-            retry_after = parse_retry_after_seconds(response.headers)
-            if host.lower() == "web.archive.org" and retry_after is not None:
-                retry_after = max(60.0, retry_after)
+            retry_after = await self._rate_limit_delay(host, response.headers)
             raise RateLimitError(f"HTTP 429 von {host}", retry_after_s=retry_after)
         return response
 
@@ -107,10 +102,9 @@ class PoliteHttpClient:
                     follow_redirects=False,
                 )
                 if response.status_code == 429:
-                    retry_after = parse_retry_after_seconds(response.headers)
-                    if host.lower() == "web.archive.org" and retry_after is not None:
-                        retry_after = max(60.0, retry_after)
+                    headers = response.headers
                     await response.aclose()
+                    retry_after = await self._rate_limit_delay(host, headers)
                     raise RateLimitError(f"HTTP 429 von {host}", retry_after_s=retry_after)
                 next_request = response.next_request
                 if next_request is not None:
@@ -144,3 +138,11 @@ class PoliteHttpClient:
             "Exceeded maximum allowed redirects.",
             request=request,
         )
+
+    async def _rate_limit_delay(self, host: str, headers: httpx.Headers) -> float | None:
+        retry_after = parse_retry_after_seconds(headers)
+        if host.lower() != "web.archive.org":
+            return retry_after
+        delay = max(60.0, retry_after or 0.0)
+        await asyncio.sleep(delay)
+        return delay

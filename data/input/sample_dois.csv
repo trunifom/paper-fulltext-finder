@@ -1,0 +1,4 @@
+id,doi,title,year
+1,10.1000/xyz123,Platzhalter Beispiel-Eintrag Eins,2024
+2,https://doi.org/10.0000/example.002,Platzhalter Beispiel-Eintrag Zwei,2025
+3,https://openurl.ebsco.com/openurl?rft_id=info%3Adoi%2F10.1000%2Fxyz456,EBSCO OpenURL Testfall,2026

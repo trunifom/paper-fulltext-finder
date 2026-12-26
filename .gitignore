@@ -1,0 +1,51 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Geheimnisse & lokale Konfiguration (NIEMALS committen!)
+.env
+config/settings.toml
+config/rate_limits.toml
+
+# Browser-Profile, Cookies & Sessions (sensibel!)
+browser_profile/*
+!browser_profile/.gitkeep
+*.cookies
+*.sqlite-wal
+*.sqlite-shm
+
+# Laufzeitdaten & Downloads
+data/cache/*
+!data/cache/.gitkeep
+data/downloads/pdf/*
+!data/downloads/pdf/.gitkeep
+data/downloads/xml/*
+!data/downloads/xml/.gitkeep
+data/downloads/quarantine/*
+!data/downloads/quarantine/.gitkeep
+data/staging_zotero/*
+!data/staging_zotero/.gitkeep
+data/reports/*
+!data/reports/.gitkeep
+logs/*
+!logs/.gitkeep
+
+# Backups & OS
+*.bak
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,84 @@
+# Konservative Default-Werte gemaess Recherchestand Ende 2026.
+# Header-gesteuertes Backoff (Retry-After, X-RateLimit-Reset, CR-TDM-Rate-Limit-*)
+# hat im HTTP-Client stets Vorrang vor diesen Basiswerten.
+
+[domains."api.openalex.org"]
+requests_per_second = 5.0
+max_parallel = 2
+note = "Keyless geteiltes IP-Budget; mit kostenlosem Key bis 30 req/s (X-RateLimit-Reset beachten)."
+
+[domains."api.unpaywall.org"]
+requests_per_second = 5.0
+max_parallel = 2
+note = "Max. 100.000 Calls/Tag; darueber lokalen CC0-Snapshot nutzen."
+
+[domains."api.crossref.org"]
+requests_per_second = 5.0
+max_parallel = 2
+note = "Mit mailto/User-Agent Polite-Pool i. d. R. bis ~10 req/s."
+
+[domains."api.core.ac.uk"]
+requests_per_second = 1.0
+max_parallel = 1
+note = "CORE API v3 Key faktisch noetig fuer fullText."
+
+[domains."export.arxiv.org"]
+requests_per_second = 0.33
+max_parallel = 1
+note = "Strikt max. 1 Request alle 3 Sekunden."
+
+[domains."pmc.ncbi.nlm.nih.gov"]
+requests_per_second = 2.5
+max_parallel = 1
+note = "OAI-PMH seriell ohne Parallelisierung; >100 Req ausserhalb Mo-Fr 11:00-03:00 MEZ/MESZ."
+
+[domains."eutils.ncbi.nlm.nih.gov"]
+requests_per_second = 3.0
+max_parallel = 1
+note = "Ohne Key 3 req/s, mit kostenlosem Key bis 10 req/s."
+
+[domains."www.ebi.ac.uk"]
+requests_per_second = 3.0
+max_parallel = 2
+note = "Europe PMC; Dez. 2026 fullTextXML-Ausfaelle -> Fallback auf PMC OAI vorhalten."
+
+[domains."api.semanticscholar.org"]
+requests_per_second = 1.0
+max_parallel = 1
+note = "Mit x-api-key 1 req/s; POST /paper/batch buendelt bis zu 500 IDs."
+
+[domains."dblp.org"]
+requests_per_second = 0.5
+max_parallel = 1
+note = "Empfehlung: 1-2 s Pause zwischen Requests."
+
+[domains."zenodo.org"]
+requests_per_second = 0.5
+max_parallel = 1
+note = "Seit Nov. 2026 max. 30 req/min."
+
+[domains."inspirehep.net"]
+requests_per_second = 1.0
+max_parallel = 1
+note = "Bei HTTP 429 mind. 5 s warten (geblockte Requests zaehlen gegen Quota)."
+
+[domains."ore.eu"]
+requests_per_second = 1.5
+max_parallel = 1
+note = "Max. 100 req/min und 2.000 req/h."
+
+[domains."api.wiley.com"]
+requests_per_second = 2.5
+max_parallel = 1
+note = "Wiley TDM API: max. 3 req/s, nur Journals."
+
+[domains."web.archive.org"]
+requests_per_second = 0.7
+max_parallel = 1
+note = "CDX max. 60/min (Ziel <=48/min). Ignorierte 429 fuehren zu IP-Ban (1h+, verdoppelnd)."
+
+[domains."academic.oup.com"]
+requests_per_second = 0.4
+max_parallel = 1
+allowed_window_cet = "01:00-09:00"
+note = "OUP: max. 25 Content-Req/min im Zeitfenster 00:00-08:00 GMT (01:00-09:00 MEZ / 02:00-10:00 MESZ)."

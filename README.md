@@ -1,0 +1,49 @@
+# fulltext-retriever
+
+Python-basierte, mehrstufige Volltext-Retrieval-Pipeline als robusteres Gegenstueck
+zu Zoteros integriertem "Volltexte suchen". Akzeptiert DOI-CSV-, RIS- und BibTeX-Dateien,
+eskaliert deterministisch ueber offene APIs, Preprint-Matching, legale Verlags-TDM-APIs,
+FAIR Signposting sowie (optional) ein persistentes Browser-Profil und validiert jede
+Datei vor dem Import nach Zotero (z. B. via `zotero-attanger`).
+
+## Schnellstart (Windows / Git Bash)
+
+~~~bash
+# 1. Umgebung anlegen (alternativ: uv venv && uv pip install -e ".[dev]")
+py -3.11 -m venv .venv
+source .venv/Scripts/activate
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev]"
+
+# 2. Konfiguration anlegen
+cp .env.example .env
+cp config/settings.example.toml config/settings.toml
+cp config/rate_limits.example.toml config/rate_limits.toml
+# CONTACT_EMAIL in .env vor echten Unpaywall-Abfragen eintragen
+
+# 3. Umgebung pruefen und Tests laufen lassen
+bash scripts/check_env.sh
+pytest
+
+# 4. Beispiel-Eingabe inspizieren (Dry-Run)
+fulltext-retriever run data/input/sample_dois.csv --dry-run
+~~~
+
+## Optionale Extras
+
+- `pip install -e ".[browser]"` — `patchright` fuer Stufe 6 (persistentes SSO-/EZproxy-Profil)
+- `pip install -e ".[pdf-extra]"` — `pymupdf` (Achtung: AGPL / kommerziell, nicht thread-sicher!)
+- `pip install -e ".[mcp]"` — `fastmcp` fuer optionale Agenten-Anbindung
+
+Nach erfolgreicher Installation empfiehlt sich ein Lockfile (`uv lock` oder `pip freeze > requirements.lock`).
+
+## Zotero-Uebergabe
+
+Validierte PDFs landen optional in `data/staging_zotero/` und koennen mit dem Plugin
+`zotero-attanger` per `Ctrl+M` (*Match Attachment*) deterministisch den passenden
+Zotero-Eintraegen zugeordnet werden.
+
+## Weitere Dokumentation
+
+- `docs/ARCHITECTURE.md` — 7-stufige Retrieval-Kaskade und Moduluebersicht
+- `docs/COMPLIANCE_NOTES.md` — Rechtliche und lizenzvertragliche Leitplanken (CH/DACH)

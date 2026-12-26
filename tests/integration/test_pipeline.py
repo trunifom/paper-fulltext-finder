@@ -1,0 +1,103 @@
+from pathlib import Path
+from urllib.parse import quote
+
+import httpx
+import pikepdf
+import respx
+
+from fulltext_retriever.config import Settings
+from fulltext_retriever.models import ReferenceRecord, RetrievalStatus
+from fulltext_retriever.pipeline import process_records
+
+
+def _make_pdf(path: Path) -> bytes:
+    pdf = pikepdf.Pdf.new()
+    pdf.add_blank_page()
+    pdf.save(path)
+    return path.read_bytes()
+
+
+def _record(doi: str) -> ReferenceRecord:
+    return ReferenceRecord(source_file="test.ris", doi=doi)
+
+
+def _settings(tmp_path: Path) -> Settings:
+    return Settings(
+        contact_email="reader@example.org",
+        cache_db=tmp_path / "cache.sqlite",
+        pdf_dir=tmp_path / "pdf",
+        quarantine_dir=tmp_path / "quarantine",
+        min_pdf_bytes=100,
+    )
+
+
+def _unpaywall_url(doi: str) -> str:
+    return (
+        f"https://api.unpaywall.org/v2/{quote(doi, safe='')}"
+        "?email=reader%40example.org"
+    )
+
+
+async def test_process_records_downloads_and_caches_valid_pdf(tmp_path: Path) -> None:
+    doi = "10.1000/example"
+    pdf_bytes = _make_pdf(tmp_path / "source.pdf")
+
+    with respx.mock as router:
+        unpaywall = router.get(_unpaywall_url(doi)).mock(
+            return_value=httpx.Response(
+                200,
+                json={"best_oa_location": {"url_for_pdf": "https://files.example.org/paper.pdf"}},
+            )
+        )
+        download = router.get("https://files.example.org/paper.pdf").mock(
+            return_value=httpx.Response(
+                200,
+                content=pdf_bytes,
+                headers={"Content-Type": "application/pdf"},
+            )
+        )
+        first = await process_records([_record(doi)], _settings(tmp_path))
+        second = await process_records([_record(doi)], _settings(tmp_path))
+
+    assert first[0].status == RetrievalStatus.FOUND_PDF
+    assert first[0].saved_path is not None
+    assert first[0].saved_path.is_file()
+    assert second[0].status == RetrievalStatus.FOUND_PDF
+    assert second[0].attempts[0].outcome == "cache_hit"
+    assert unpaywall.call_count == 1
+    assert download.call_count == 1
+
+
+async def test_process_records_quarantines_false_pdf_response(tmp_path: Path) -> None:
+    doi = "10.1000/html"
+    html = b"<!DOCTYPE html><html><body>Access denied</body></html>" + b" " * 3000
+
+    with respx.mock as router:
+        router.get(_unpaywall_url(doi)).mock(
+            return_value=httpx.Response(
+                200,
+                json={"best_oa_location": {"url_for_pdf": "https://files.example.org/paper.html"}},
+            )
+        )
+        router.get("https://files.example.org/paper.html").mock(
+            return_value=httpx.Response(200, content=html, headers={"Content-Type": "text/html"})
+        )
+        results = await process_records([_record(doi)], _settings(tmp_path))
+
+    assert results[0].status == RetrievalStatus.FAILED_VALIDATION
+    quarantined = list((tmp_path / "quarantine").glob("*.invalid"))
+    assert len(quarantined) == 1
+    assert quarantined[0].read_bytes().startswith(b"<!DOCTYPE html>")
+    assert not list((tmp_path / "pdf").glob("*.pdf"))
+
+
+async def test_process_records_reports_missing_unpaywall_email(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    settings.contact_email = ""
+
+    with respx.mock:
+        results = await process_records([_record("10.1000/unconfigured")], settings)
+
+    assert results[0].status == RetrievalStatus.ERROR
+    detail = results[0].attempts[0].detail
+    assert detail is not None and "CONTACT_EMAIL" in detail

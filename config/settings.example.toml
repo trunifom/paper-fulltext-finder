@@ -1,0 +1,37 @@
+# Kopiere diese Datei nach config/settings.toml fuer lokale Anpassungen.
+
+[paths]
+input_dir = "data/input"
+cache_db = "data/cache/retrieval_cache.sqlite"
+pdf_dir = "data/downloads/pdf"
+xml_dir = "data/downloads/xml"
+quarantine_dir = "data/downloads/quarantine"
+staging_zotero_dir = "data/staging_zotero"
+reports_dir = "data/reports"
+log_dir = "logs"
+browser_profile_dir = "browser_profile"
+
+[pipeline]
+# Aktive Kaskaden-Stufen (1 bis 7)
+enabled_stages = [1, 2, 3, 4, 5, 7]
+# Stufe 6 (persistenter Browser-Fallback) bewusst nur manuell aktivieren!
+enable_browser_fallback = false
+# Unpaywall-Snapshot lokal (empfohlen ab > 100.000 DOIs/Tag)
+unpaywall_snapshot_path = ""
+# Timeout pro HTTP-Request in Sekunden
+request_timeout_s = 30.0
+# Negativ-Cache-Dauer in Tagen, damit erfolglose DOIs nicht sofort erneut abgefragt werden
+negative_cache_ttl_days = 14
+# Maximale parallele Gesamt-Tasks (Domain-Limits greifen zusaetzlich pro Host)
+max_concurrency = 6
+
+[validation]
+min_pdf_bytes = 2048
+check_pdf_with_pikepdf = true
+copy_valid_to_zotero_staging = true
+
+[compliance]
+# Schattenbibliotheken und Anti-Paywall-Dienste bleiben deaktiviert.
+allow_shadow_libraries = false
+allow_paywall_bypass_services = false
+respect_publisher_bulk_bans = true

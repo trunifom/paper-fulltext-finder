@@ -1,0 +1,255 @@
+"""Orchestriert die 7-stufige Retrieval-Kaskade."""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+
+from fulltext_retriever.cache.sqlite_store import SqliteCacheStore
+from fulltext_retriever.config import Settings
+from fulltext_retriever.exceptions import ProviderNotConfiguredError, RateLimitError
+from fulltext_retriever.http.client import PoliteHttpClient
+from fulltext_retriever.models import (
+    AttemptLog,
+    ReferenceRecord,
+    RetrievalCandidate,
+    RetrievalResult,
+    RetrievalStatus,
+)
+from fulltext_retriever.providers.base import BaseProvider
+from fulltext_retriever.providers.stage2_open_apis import UnpaywallProvider
+from fulltext_retriever.validation.pdf_validator import validate_pdf_file
+
+logger = logging.getLogger(__name__)
+
+
+def build_default_providers() -> list[BaseProvider]:
+    """Startpunkt: weitere Provider schrittweise einklinken."""
+    return [UnpaywallProvider()]
+
+
+async def process_records(
+    records: list[ReferenceRecord],
+    settings: Settings,
+    dry_run: bool = False,
+) -> list[RetrievalResult]:
+    results: list[RetrievalResult] = []
+    providers = build_default_providers()
+
+    if dry_run:
+        for rec in records:
+            logger.info("[DRY-RUN] Record=%s DOI=%s Titel=%s", rec.source_id, rec.doi, rec.title)
+            results.append(RetrievalResult(record=rec, status=RetrievalStatus.PENDING))
+        return results
+
+    cache = SqliteCacheStore(settings.cache_db)
+    await cache.init()
+
+    async with PoliteHttpClient(settings) as client:
+        for rec in records:
+            result = RetrievalResult(record=rec)
+            if not rec.doi:
+                result.status = RetrievalStatus.NOT_FOUND
+                result.attempts.append(
+                    AttemptLog(
+                        stage=1,
+                        provider="sqlite_cache",
+                        outcome="skipped",
+                        detail="Kein DOI zum Nachschlagen vorhanden.",
+                    )
+                )
+                results.append(result)
+                continue
+
+            cache_key = rec.doi.lower()
+            cached = await cache.get(cache_key)
+            if (
+                cached is not None
+                and cached.status == RetrievalStatus.FOUND_PDF
+                and cached.saved_path is not None
+                and cached.saved_path.is_file()
+            ):
+                result.status = RetrievalStatus.FOUND_PDF
+                result.winning_provider = cached.provider
+                result.saved_path = cached.saved_path
+                result.attempts.append(
+                    AttemptLog(
+                        stage=1,
+                        provider="sqlite_cache",
+                        outcome="cache_hit",
+                        detail="Validierte Datei aus dem Cache wiederverwendet.",
+                    )
+                )
+                results.append(result)
+                continue
+
+            had_provider_error = False
+            had_validation_failure = False
+            for provider in providers:
+                try:
+                    candidates = await provider.find_candidates(rec, client, settings)
+                    result.attempts.append(
+                        AttemptLog(
+                            stage=provider.stage,
+                            provider=provider.name,
+                            outcome="candidates_found" if candidates else "no_candidates",
+                            detail=f"{len(candidates)} Kandidat(en) gefunden.",
+                        )
+                    )
+                except Exception as exc:
+                    had_provider_error = True
+                    detail = _error_detail(exc)
+                    logger.warning(
+                        "Provider %s fehlgeschlagen fuer DOI %s: %s",
+                        provider.name,
+                        rec.doi,
+                        detail,
+                    )
+                    result.attempts.append(
+                        AttemptLog(
+                            stage=provider.stage,
+                            provider=provider.name,
+                            outcome="error",
+                            detail=detail,
+                        )
+                    )
+                    continue
+
+                for candidate in candidates:
+                    if candidate.content_kind.lower() != "pdf":
+                        result.attempts.append(
+                            AttemptLog(
+                                stage=candidate.stage,
+                                provider=candidate.provider,
+                                outcome="unsupported_content",
+                                detail="Dieser Durchlauf verarbeitet nur PDF-Kandidaten.",
+                            )
+                        )
+                        continue
+
+                    filename = f"{hashlib.sha256(cache_key.encode()).hexdigest()}.pdf"
+                    target_path = settings.pdf_dir / filename
+                    try:
+                        saved_path, validation_reason = await _download_pdf(
+                            candidate,
+                            client,
+                            settings,
+                            target_path,
+                        )
+                    except Exception as exc:
+                        detail = _error_detail(exc)
+                        logger.warning(
+                            "Kandidat von %s fuer DOI %s fehlgeschlagen: %s",
+                            candidate.provider,
+                            rec.doi,
+                            detail,
+                        )
+                        result.attempts.append(
+                            AttemptLog(
+                                stage=candidate.stage,
+                                provider=candidate.provider,
+                                outcome="error",
+                                detail=detail,
+                            )
+                        )
+                        continue
+
+                    if validation_reason is not None:
+                        had_validation_failure = True
+                        result.attempts.append(
+                            AttemptLog(
+                                stage=candidate.stage,
+                                provider=candidate.provider,
+                                outcome="failed_validation",
+                                detail=validation_reason,
+                            )
+                        )
+                        continue
+
+                    if saved_path is None:
+                        raise RuntimeError("PDF-Download endete ohne Datei oder Validierungsgrund.")
+
+                    result.status = RetrievalStatus.FOUND_PDF
+                    result.winning_stage = candidate.stage
+                    result.winning_provider = candidate.provider
+                    result.saved_path = saved_path
+                    result.attempts.append(
+                        AttemptLog(
+                            stage=candidate.stage,
+                            provider=candidate.provider,
+                            outcome="validated",
+                            detail="PDF heruntergeladen und strukturell validiert.",
+                        )
+                    )
+                    await cache.put(
+                        cache_key,
+                        RetrievalStatus.FOUND_PDF,
+                        provider=candidate.provider,
+                        saved_path=saved_path,
+                    )
+                    break
+
+                if result.status == RetrievalStatus.FOUND_PDF:
+                    break
+
+            if result.status != RetrievalStatus.FOUND_PDF:
+                if had_validation_failure:
+                    result.status = RetrievalStatus.FAILED_VALIDATION
+                elif had_provider_error:
+                    result.status = RetrievalStatus.ERROR
+                else:
+                    result.status = RetrievalStatus.NOT_FOUND
+            results.append(result)
+    return results
+
+
+async def _download_pdf(
+    candidate: RetrievalCandidate,
+    client: PoliteHttpClient,
+    settings: Settings,
+    target_path: Path,
+) -> tuple[Path | None, str | None]:
+    """Stream, validate, and atomically place one PDF candidate."""
+    settings.pdf_dir.mkdir(parents=True, exist_ok=True)
+    temp_path = target_path.with_name(f".{target_path.name}.{uuid4().hex}.part")
+
+    try:
+        async with client.stream(candidate.url) as response:
+            response.raise_for_status()
+            with temp_path.open("wb") as output:
+                async for chunk in response.aiter_bytes():
+                    output.write(chunk)
+
+        validation = validate_pdf_file(
+            temp_path,
+            min_bytes=settings.min_pdf_bytes,
+            use_pikepdf=True,
+        )
+        if not validation.valid:
+            settings.quarantine_dir.mkdir(parents=True, exist_ok=True)
+            quarantine_path = settings.quarantine_dir / (
+                f"{target_path.stem}.{uuid4().hex}.invalid"
+            )
+            temp_path.replace(quarantine_path)
+            return None, validation.reason
+
+        temp_path.replace(target_path)
+        return target_path, None
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+def _error_detail(exc: Exception) -> str:
+    if isinstance(exc, ProviderNotConfiguredError):
+        return str(exc)
+    if isinstance(exc, RateLimitError):
+        if exc.retry_after_s is not None:
+            return f"HTTP 429 (erneuter Versuch nach {exc.retry_after_s:g} Sekunden)."
+        return "HTTP 429 (Wartezeit nicht angegeben)."
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"HTTP {exc.response.status_code}."
+    return f"{type(exc).__name__}."

@@ -2,16 +2,73 @@
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
+from typing import Any
 
 from pydantic import Field
+from pydantic import ValidationError as PydanticValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from fulltext_retriever.exceptions import ConfigurationError
+
+_PROFILE_SECTION_MAP: dict[str, dict[str, str]] = {
+    "general": {
+        "contact_email": "contact_email",
+        "user_agent_app": "user_agent_app",
+        "log_level": "log_level",
+    },
+    "api_keys": {
+        "openalex_api_key": "openalex_api_key",
+        "core_api_key": "core_api_key",
+        "ncbi_api_key": "ncbi_api_key",
+        "zenodo_api_token": "zenodo_api_token",
+        "semantic_scholar_api_key": "semantic_scholar_api_key",
+        "openaire_access_token": "openaire_access_token",
+        "nasa_ads_token": "nasa_ads_token",
+        "elsevier_api_key": "elsevier_api_key",
+        "elsevier_insttoken": "elsevier_insttoken",
+        "wiley_tdm_token": "wiley_tdm_token",
+        "springer_meta_api_key": "springer_meta_api_key",
+        "springer_oa_api_key": "springer_oa_api_key",
+        "springer_fulltext_api_key": "springer_fulltext_api_key",
+        "ieee_api_key": "ieee_api_key",
+    },
+    "paths": {
+        "cache_db": "cache_db",
+        "pdf_dir": "pdf_dir",
+        "xml_dir": "xml_dir",
+        "quarantine_dir": "quarantine_dir",
+        "staging_zotero_dir": "staging_zotero_dir",
+        "reports_dir": "reports_dir",
+        "log_dir": "log_dir",
+    },
+    "pipeline": {
+        "enabled_stages": "enabled_stages",
+        "enable_browser_fallback": "enable_browser_fallback",
+        "unpaywall_snapshot_path": "unpaywall_snapshot_path",
+        "request_timeout_s": "request_timeout_s",
+        "negative_cache_ttl_days": "negative_cache_ttl_days",
+        "max_concurrency": "max_concurrency",
+    },
+    "validation": {
+        "min_pdf_bytes": "min_pdf_bytes",
+        "check_pdf_with_pikepdf": "check_pdf_with_pikepdf",
+        "copy_valid_to_zotero_staging": "copy_valid_to_zotero_staging",
+    },
+    "compliance": {
+        "allow_shadow_libraries": "allow_shadow_libraries",
+        "allow_paywall_bypass_services": "allow_paywall_bypass_services",
+        "respect_publisher_bulk_bans": "respect_publisher_bulk_bans",
+    },
+}
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
+        env_ignore_empty=True,
         extra="ignore",
     )
 
@@ -55,12 +112,68 @@ class Settings(BaseSettings):
     reports_dir: Path = Field(default=Path("data/reports"))
     log_dir: Path = Field(default=Path("logs"))
     min_pdf_bytes: int = Field(default=2048, ge=1)
+    check_pdf_with_pikepdf: bool = True
+    copy_valid_to_zotero_staging: bool = True
     request_timeout_s: float = 30.0
     max_concurrency: int = 6
+    negative_cache_ttl_days: int = Field(default=14, ge=0)
+    enabled_stages: list[int] = Field(default_factory=lambda: [1, 2, 3, 4, 5, 7])
+    enable_browser_fallback: bool = False
+    unpaywall_snapshot_path: Path | None = None
 
     # Compliance-Schalter (bewusst strikt)
     allow_shadow_libraries: bool = False
     allow_paywall_bypass_services: bool = False
+    respect_publisher_bulk_bans: bool = True
 
     def build_user_agent(self) -> str:
         return f"{self.user_agent_app} (mailto:{self.contact_email})"
+
+    @classmethod
+    def from_profile(
+        cls,
+        profile_path: Path | None = Path("config/settings.toml"),
+    ) -> Settings:
+        """Load a TOML profile, with environment values taking precedence."""
+        profile: dict[str, Any] = {}
+        if profile_path is not None and profile_path.is_file():
+            try:
+                with profile_path.open("rb") as stream:
+                    profile = tomllib.load(stream)
+            except (OSError, tomllib.TOMLDecodeError) as exc:
+                raise ConfigurationError(
+                    f"Konfigurationsprofil kann nicht gelesen werden: {profile_path}"
+                ) from exc
+
+        profile_values = _flatten_profile(profile)
+        try:
+            environment_settings = cls()
+            merged_values = environment_settings.model_dump()
+            merged_values.update(
+                {
+                    key: value
+                    for key, value in profile_values.items()
+                    if key not in environment_settings.model_fields_set
+                }
+            )
+            return cls.model_validate(merged_values)
+        except PydanticValidationError as exc:
+            raise ConfigurationError(
+                "Umgebung oder Konfigurationsprofil enthält ungültige Einstellungen."
+            ) from exc
+
+
+def _flatten_profile(profile: dict[str, Any]) -> dict[str, Any]:
+    values: dict[str, Any] = {}
+    for section, keys in _PROFILE_SECTION_MAP.items():
+        section_values = profile.get(section, {})
+        if not isinstance(section_values, dict):
+            raise ConfigurationError(f"Der Abschnitt [{section}] muss eine TOML-Tabelle sein.")
+        for profile_key, field_name in keys.items():
+            if profile_key not in section_values:
+                continue
+            value = section_values[profile_key]
+            if field_name == "unpaywall_snapshot_path" and value == "":
+                value = None
+            values[field_name] = value
+    return values

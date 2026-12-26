@@ -5,6 +5,10 @@ class RetrieverError(Exception):
     """Basisklasse fuer alle erwartbaren Pipeline-Fehler."""
 
 
+class ConfigurationError(RetrieverError):
+    """Fehler beim Laden oder Validieren der Anwendungskonfiguration."""
+
+
 class InputParseError(RetrieverError):
     """Fehler beim Einlesen von CSV-, RIS- oder BibTeX-Eingabedateien."""
 

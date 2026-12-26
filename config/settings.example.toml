@@ -1,5 +1,14 @@
 # Kopiere diese Datei nach config/settings.toml fuer lokale Anpassungen.
 
+[general]
+contact_email = ""
+user_agent_app = "fulltext-retriever/0.1.0"
+log_level = "INFO"
+
+[api_keys]
+openalex_api_key = ""
+core_api_key = ""
+
 [paths]
 input_dir = "data/input"
 cache_db = "data/cache/retrieval_cache.sqlite"

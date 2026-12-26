@@ -35,7 +35,7 @@ def run(
     dry_run: bool = typer.Option(False, "--dry-run", help="Nur parsen und planen, keine Downloads"),
 ) -> None:
     """Liest Referenzen ein und startet die Retrieval-Kaskade."""
-    settings = Settings()
+    settings = Settings.from_profile()
     log_path = configure_logging(settings.log_dir, settings.log_level)
     logger = logging.getLogger(__name__)
     logger.info("Logdatei: %s", log_path)

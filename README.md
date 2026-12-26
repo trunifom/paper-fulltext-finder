@@ -31,6 +31,7 @@ fulltext-retriever run data/input/sample_dois.csv --dry-run
 
 ## Optionale Extras
 
+- `pip install -e ".[gui]"` — Streamlit-Oberflaeche
 - `pip install -e ".[browser]"` — `patchright` fuer Stufe 6 (persistentes SSO-/EZproxy-Profil)
 - `pip install -e ".[pdf-extra]"` — `pymupdf` (Achtung: AGPL / kommerziell, nicht thread-sicher!)
 - `pip install -e ".[mcp]"` — `fastmcp` fuer optionale Agenten-Anbindung

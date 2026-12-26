@@ -1,0 +1,210 @@
+from pathlib import Path
+
+import httpx
+import pytest
+import respx
+
+from fulltext_retriever.config import Settings
+from fulltext_retriever.http.client import PoliteHttpClient
+from fulltext_retriever.models import ReferenceRecord
+from fulltext_retriever.providers.registry import build_default_providers
+from fulltext_retriever.providers.stage3_preprints import (
+    DataCiteVersionProvider,
+    DblpProvider,
+    OpenAireGraphProvider,
+    SemanticScholarProvider,
+)
+
+
+def _record() -> ReferenceRecord:
+    return ReferenceRecord(source_file="test.ris", doi="10.1000/example")
+
+
+def _settings(tmp_path: Path, **overrides: object) -> Settings:
+    return Settings(
+        cache_db=tmp_path / "cache.sqlite",
+        pdf_dir=tmp_path / "pdf",
+        **overrides,
+    )
+
+
+@pytest.mark.asyncio
+async def test_dblp_returns_only_exact_doi_pdf_links(tmp_path: Path) -> None:
+    with respx.mock as router:
+        route = router.get("https://dblp.org/search/publ/api").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "result": {
+                        "hits": {
+                            "hit": [
+                                {
+                                    "info": {
+                                        "doi": "10.1000/example",
+                                        "ee": "https://repo.example.org/paper.pdf",
+                                    }
+                                },
+                                {
+                                    "info": {
+                                        "doi": "10.1000/other",
+                                        "ee": "https://repo.example.org/wrong.pdf",
+                                    }
+                                },
+                            ]
+                        }
+                    }
+                },
+            )
+        )
+        settings = _settings(tmp_path)
+        async with PoliteHttpClient(settings) as client:
+            candidates = await DblpProvider().find_candidates(_record(), client, settings)
+
+    assert route.call_count == 1
+    assert [candidate.url for candidate in candidates] == ["https://repo.example.org/paper.pdf"]
+
+
+@pytest.mark.asyncio
+async def test_semantic_scholar_requires_exact_open_access_doi_and_key(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, semantic_scholar_api_key="test-key")
+    with respx.mock as router:
+        route = router.get(
+            "https://api.semanticscholar.org/graph/v1/paper/DOI:10.1000%2Fexample"
+        ).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "externalIds": {"DOI": "https://doi.org/10.1000/example"},
+                    "isOpenAccess": True,
+                    "openAccessPdf": {
+                        "url": "https://repository.example.org/article.pdf",
+                        "license": "CCBY",
+                    },
+                },
+            )
+        )
+        async with PoliteHttpClient(settings) as client:
+            candidates = await SemanticScholarProvider().find_candidates(
+                _record(), client, settings
+            )
+
+    assert route.call_count == 1
+    assert route.calls[0].request.headers["x-api-key"] == "test-key"
+    assert len(candidates) == 1
+    assert candidates[0].license_hint == "CCBY"
+
+
+@pytest.mark.asyncio
+async def test_openaire_returns_pdf_only_from_exact_open_access_product(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    with respx.mock as router:
+        route = router.get("https://api.openaire.eu/graph/v3/research-products").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "originalIds": ["10.1000/example"],
+                            "pids": [{"scheme": "doi", "value": "10.1000/example"}],
+                            "formats": ["application/pdf"],
+                            "instances": [
+                                {
+                                    "accessRight": {"label": "OPEN"},
+                                    "urls": ["https://repository.example.org/article.pdf"],
+                                    "license": "CC-BY",
+                                },
+                                {
+                                    "accessRight": {"label": "CLOSED"},
+                                    "urls": ["https://publisher.example.org/closed.pdf"],
+                                },
+                            ],
+                        },
+                        {
+                            "originalIds": ["10.1000/other"],
+                            "pids": [{"scheme": "doi", "value": "10.1000/other"}],
+                            "formats": ["application/pdf"],
+                            "instances": [
+                                {
+                                    "accessRight": {"label": "OPEN"},
+                                    "urls": ["https://repository.example.org/wrong.pdf"],
+                                }
+                            ],
+                        },
+                    ]
+                },
+            )
+        )
+        async with PoliteHttpClient(settings) as client:
+            candidates = await OpenAireGraphProvider().find_candidates(_record(), client, settings)
+
+    assert route.call_count == 1
+    assert [candidate.url for candidate in candidates] == [
+        "https://repository.example.org/article.pdf"
+    ]
+    assert candidates[0].license_hint == "CC-BY"
+
+
+@pytest.mark.asyncio
+async def test_datacite_follows_only_version_relations_to_openalex_pdf(
+    tmp_path: Path,
+) -> None:
+    related_doi = "10.1000/previous"
+    related_url = f"https://api.openalex.org/works/https://doi.org/{related_doi}"
+    settings = _settings(tmp_path)
+    with respx.mock as router:
+        events = router.get("https://api.datacite.org/events").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "attributes": {
+                                "subj-id": "https://doi.org/10.1000/example",
+                                "obj-id": f"https://doi.org/{related_doi}",
+                                "relation-type-id": "is-previous-version-of",
+                            }
+                        },
+                        {
+                            "attributes": {
+                                "subj-id": "https://doi.org/10.1000/example",
+                                "obj-id": "https://doi.org/10.1000/cited",
+                                "relation-type-id": "cites",
+                            }
+                        },
+                    ]
+                },
+            )
+        )
+        openalex = router.get(related_url).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "doi": f"https://doi.org/{related_doi}",
+                    "best_oa_location": {
+                        "pdf_url": "https://repository.example.org/previous.pdf",
+                        "license": "cc-by",
+                    },
+                },
+            )
+        )
+        async with PoliteHttpClient(settings) as client:
+            candidates = await DataCiteVersionProvider().find_candidates(
+                _record(), client, settings
+            )
+
+    assert events.call_count == 1
+    assert openalex.call_count == 1
+    assert [candidate.url for candidate in candidates] == [
+        "https://repository.example.org/previous.pdf"
+    ]
+
+
+def test_provider_factory_registers_stage3_only_when_enabled(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, enabled_stages=[3])
+
+    assert [provider.name for provider in build_default_providers(settings)] == [
+        "dblp",
+        "semantic_scholar",
+        "openaire_graph",
+        "datacite_versions",
+    ]

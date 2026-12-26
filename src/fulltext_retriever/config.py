@@ -50,6 +50,7 @@ _PROFILE_SECTION_MAP: dict[str, dict[str, str]] = {
         "request_timeout_s": "request_timeout_s",
         "negative_cache_ttl_days": "negative_cache_ttl_days",
         "max_concurrency": "max_concurrency",
+        "max_version_candidates": "max_version_candidates",
         "wayback_allowed_domains": "wayback_allowed_domains",
         "open_research_europe_oai_endpoint": "open_research_europe_oai_endpoint",
     },
@@ -127,6 +128,7 @@ class Settings(BaseSettings):
     request_timeout_s: float = 30.0
     max_concurrency: int = 6
     negative_cache_ttl_days: int = Field(default=14, ge=0)
+    max_version_candidates: int = Field(default=5, ge=1, le=100)
     domain_rate_limits: dict[str, DomainRateLimit] = Field(default_factory=dict)
     enabled_stages: list[int] = Field(default_factory=lambda: [1, 2, 3, 4, 5, 7])
     enable_browser_fallback: bool = False

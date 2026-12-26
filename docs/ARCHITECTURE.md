@@ -30,9 +30,12 @@ nicht in Kandidatenberichte serialisiert.
    kein ungezieltes Harvesting statt. API- und Dateiantworten werden im
    Downloadpfad weiterhin auf echte PDF-Signaturen geprueft.
 3. **Stufe 3 — Preprint- & Versions-Matching (`stage3_preprints.py`)**
-   DBLP (1-2 s Pause), Semantic Scholar (`POST /paper/batch` bis 500 IDs/Call),
-   OpenAIRE Graph V4 (Cursor-Paging), DataCite Event Data (`IsVersionOf`/`IsIdenticalTo`),
-   Open Policy Finder (Nachfolger Sherpa/RoMEO).
+   DBLP, Semantic Scholar (DOI-Detailabfrage mit `openAccessPdf`), OpenAIRE Graph V3
+   (gezielter `pid`-DOI-Filter und offene Instanzen) sowie DataCite Event Data
+   (Versionsbeziehungen, anschliessender OpenAlex-DOI-Lookup). Die Zahl der
+   nachverfolgten DataCite-Versionen ist ueber `max_version_candidates` begrenzt.
+   Open Policy Finder bleibt eine getrennte Policy-Metadatenquelle und wird nicht
+   als Volltext-Host behandelt.
 4. **Stufe 4 — Legale Verlags-TDM-APIs (`stage4_publisher_tdm.py`)**
    Elsevier (`X-ELS-Insttoken` Off-Campus!), Wiley TDM (PDF, 3 req/s, nur Journals),
    Springer Nature (OA / Full Text JATS-XML), IEEE Xplore (max. 25 DOIs/Req).

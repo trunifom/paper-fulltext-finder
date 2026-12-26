@@ -13,6 +13,12 @@ from fulltext_retriever.providers.stage2_open_apis import (
     UnpaywallProvider,
     ZenodoProvider,
 )
+from fulltext_retriever.providers.stage3_preprints import (
+    DataCiteVersionProvider,
+    DblpProvider,
+    OpenAireGraphProvider,
+    SemanticScholarProvider,
+)
 
 
 def build_default_providers(settings: Settings) -> list[BaseProvider]:
@@ -28,6 +34,15 @@ def build_default_providers(settings: Settings) -> list[BaseProvider]:
                 ArxivProvider(),
                 ZenodoProvider(),
                 OpenResearchEuropeOaiProvider(),
+            )
+        )
+    if 3 in settings.enabled_stages:
+        providers.extend(
+            (
+                DblpProvider(),
+                SemanticScholarProvider(),
+                OpenAireGraphProvider(),
+                DataCiteVersionProvider(),
             )
         )
     return providers

@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from urllib.parse import quote
 
@@ -36,11 +37,23 @@ def _unpaywall_url(doi: str) -> str:
     return f"https://api.unpaywall.org/v2/{quote(doi, safe='')}?email=reader%40example.org"
 
 
+def _mock_empty_stage3(router: respx.Router) -> None:
+    router.get("https://dblp.org/search/publ/api").mock(return_value=httpx.Response(404))
+    router.get(
+        re.compile(r"https://api\.semanticscholar\.org/graph/v1/paper/DOI:.*")
+    ).mock(return_value=httpx.Response(404))
+    router.get("https://api.openaire.eu/graph/v3/research-products").mock(
+        return_value=httpx.Response(404)
+    )
+    router.get("https://api.datacite.org/events").mock(return_value=httpx.Response(404))
+
+
 async def test_process_records_downloads_and_caches_valid_pdf(tmp_path: Path) -> None:
     doi = "10.1000/example"
     pdf_bytes = _make_pdf(tmp_path / "source.pdf")
 
     with respx.mock as router:
+        _mock_empty_stage3(router)
         unpaywall = router.get(_unpaywall_url(doi)).mock(
             return_value=httpx.Response(
                 200,
@@ -72,6 +85,7 @@ async def test_process_records_quarantines_false_pdf_response(tmp_path: Path) ->
     html = b"<!DOCTYPE html><html><body>Access denied</body></html>" + b" " * 3000
 
     with respx.mock as router:
+        _mock_empty_stage3(router)
         router.get(_unpaywall_url(doi)).mock(
             return_value=httpx.Response(
                 200,
@@ -94,7 +108,8 @@ async def test_process_records_reports_missing_unpaywall_email(tmp_path: Path) -
     settings = _settings(tmp_path)
     settings.contact_email = ""
 
-    with respx.mock:
+    with respx.mock as router:
+        _mock_empty_stage3(router)
         results = await process_records([_record("10.1000/unconfigured")], settings)
 
     assert results[0].status == RetrievalStatus.ERROR
@@ -106,6 +121,7 @@ async def test_process_records_uses_negative_cache_for_not_found(tmp_path: Path)
     doi = "10.1000/missing"
 
     with respx.mock as router:
+        _mock_empty_stage3(router)
         unpaywall = router.get(_unpaywall_url(doi)).mock(return_value=httpx.Response(404))
         openalex = router.get(f"https://api.openalex.org/works/https://doi.org/{doi}").mock(
             return_value=httpx.Response(404)
@@ -128,6 +144,7 @@ async def test_process_records_does_not_cache_provider_errors(tmp_path: Path) ->
     doi = "10.1000/server-error"
 
     with respx.mock as router:
+        _mock_empty_stage3(router)
         unpaywall = router.get(_unpaywall_url(doi)).mock(return_value=httpx.Response(500))
         openalex = router.get(f"https://api.openalex.org/works/https://doi.org/{doi}").mock(
             return_value=httpx.Response(500)

@@ -47,6 +47,16 @@ requests_per_second = 1.0
 max_parallel = 1
 note = "Mit x-api-key 1 req/s; POST /paper/batch buendelt bis zu 500 IDs."
 
+[domains."api.openaire.eu"]
+requests_per_second = 1.0
+max_parallel = 1
+note = "OpenAIRE Graph API; gezielte DOI-Abfragen statt Harvesting."
+
+[domains."api.datacite.org"]
+requests_per_second = 1.0
+max_parallel = 1
+note = "DataCite Event Data fuer gezielte Versionsbeziehungen."
+
 [domains."dblp.org"]
 requests_per_second = 0.5
 max_parallel = 1

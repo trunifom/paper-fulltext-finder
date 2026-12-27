@@ -37,6 +37,11 @@ requests_per_second = 3.0
 max_parallel = 1
 note = "Ohne Key 3 req/s, mit kostenlosem Key bis 10 req/s."
 
+[domains."www.ncbi.nlm.nih.gov"]
+requests_per_second = 3.0
+max_parallel = 1
+note = "PMC BioC API; gezielte Einzelabrufe fuer bestaetigte Open-Access-Artikel."
+
 [domains."www.ebi.ac.uk"]
 requests_per_second = 3.0
 max_parallel = 2

@@ -82,7 +82,11 @@ nicht durch einen Verbindungstest aufgerufen.
    NCBI EFetch. Beide werden nur fuer den zuvor exakt abgeglichenen und von
    Europe PMC als Open Access bestaetigten PMCID angeboten. PMC-OAI-Anfragen
    laufen seriell ueber den konfigurierten Host-Limiter; der HTTP-Client setzt
-   `Accept-Encoding: gzip, deflate`.
+   `Accept-Encoding: gzip, deflate`. Als letzter freigegebener PMC-API-Fallback
+   folgt BioC-XML fuer den exakten PMCID. Der XML-Validator akzeptiert dabei
+   JATS-Artikel mit Text im `<body>` oder BioC-Sammlungen mit Textpassagen;
+   Metadatenantworten ohne Volltext bleiben ungueltig. Automatisierter PMC-
+   HTML-Abruf wird nicht verwendet, da PMC dafuer keine API-Freigabe erteilt.
    Open Research Europe ist fuer einzelne
    OAI-PMH-IDs mit konfiguriertem `oai_openaire_jats`-Endpunkt verfuegbar; es findet
    kein ungezieltes Harvesting statt. API- und Dateiantworten werden im

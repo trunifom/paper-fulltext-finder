@@ -267,6 +267,17 @@ class EuropePmcChainProvider(BaseProvider):
                 license_hint=license_hint,
                 note="NCBI EFetch JATS-XML für bestätigten Open-Access-Treffer",
             ),
+            RetrievalCandidate(
+                stage=self.stage,
+                provider=self.name,
+                url=(
+                    "https://www.ncbi.nlm.nih.gov/research/bionlp/RESTful/pmcoa.cgi/"
+                    f"BioC_xml/PMC{matched_pmcid}/unicode"
+                ),
+                content_kind="xml",
+                license_hint=license_hint,
+                note="PMC BioC-XML für bestätigten Open-Access-Treffer",
+            ),
         ]
 
 

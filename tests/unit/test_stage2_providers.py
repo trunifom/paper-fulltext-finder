@@ -157,6 +157,10 @@ async def test_europe_pmc_returns_only_exact_open_access_pmc_record(
             "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?"
             "db=pmc&id=PMC12345&retmode=xml&tool=fulltext-retriever"
         ),
+        (
+            "https://www.ncbi.nlm.nih.gov/research/bionlp/RESTful/pmcoa.cgi/"
+            "BioC_xml/PMC12345/unicode"
+        ),
     ]
     assert all(candidate.content_kind == "xml" for candidate in candidates[2:])
     assert all(candidate.license_hint == "cc-by" for candidate in candidates)
@@ -191,7 +195,7 @@ async def test_europe_pmc_efetch_candidate_uses_configured_ncbi_details(
         async with PoliteHttpClient(settings) as client:
             candidates = await EuropePmcChainProvider().find_candidates(_record(), client, settings)
 
-    efetch_url = candidates[-1].url
+    efetch_url = candidates[-2].url
     assert "api_key=ncbi-test-key" in efetch_url
     assert "email=reader%40example.org" in efetch_url
 

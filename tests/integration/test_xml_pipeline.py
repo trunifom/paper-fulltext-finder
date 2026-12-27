@@ -82,7 +82,7 @@ async def test_pipeline_saves_and_caches_valid_xml(
     assert not (tmp_path / "staging").exists()
 
 
-@pytest.mark.parametrize("fallback", ["pmc_oai", "ncbi_efetch"])
+@pytest.mark.parametrize("fallback", ["pmc_oai", "ncbi_efetch", "bioc"])
 async def test_europe_pmc_fulltext_outage_uses_legal_xml_fallbacks(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -100,9 +100,12 @@ async def test_europe_pmc_fulltext_outage_uses_legal_xml_fallbacks(
         "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?"
         "db=pmc&id=PMC12345&retmode=xml&tool=fulltext-retriever"
     )
+    bioc_url = (
+        "https://www.ncbi.nlm.nih.gov/research/bionlp/RESTful/pmcoa.cgi/BioC_xml/PMC12345/unicode"
+    )
     oai_response = (
         httpx.Response(200, content=b"<OAI-PMH><GetRecord><record><metadata>")
-        if fallback == "ncbi_efetch"
+        if fallback != "pmc_oai"
         else httpx.Response(
             200,
             content=(
@@ -146,8 +149,20 @@ async def test_europe_pmc_fulltext_outage_uses_legal_xml_fallbacks(
             return_value=httpx.Response(
                 200,
                 content=(
-                    b"<pmc-articleset><article><body><p>Open full text</p></body>"
-                    b"</article></pmc-articleset>"
+                    b"<pmc-articleset><article><front><article-title>"
+                    + (b"Metadata only" if fallback == "bioc" else b"Open full text")
+                    + b"</article-title></front>"
+                    + (b"" if fallback == "bioc" else b"<body><p>Open full text</p></body>")
+                    + b"</article></pmc-articleset>"
+                ),
+            )
+        )
+        bioc_download = router.get(bioc_url).mock(
+            return_value=httpx.Response(
+                200,
+                content=(
+                    b"<collection><document><passage><text>Open full text</text>"
+                    b"</passage></document></collection>"
                 ),
             )
         )
@@ -164,7 +179,8 @@ async def test_europe_pmc_fulltext_outage_uses_legal_xml_fallbacks(
     assert b"Open full text" in result.saved_path.read_bytes()
     assert oai_download.call_count == 1
     assert oai_download.calls.last.request.headers["Accept-Encoding"] == "gzip, deflate"
-    assert efetch_download.call_count == (1 if fallback == "ncbi_efetch" else 0)
+    assert efetch_download.call_count == (1 if fallback != "pmc_oai" else 0)
+    assert bioc_download.call_count == (1 if fallback == "bioc" else 0)
 
 
 @pytest.mark.parametrize(

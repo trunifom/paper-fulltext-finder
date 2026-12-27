@@ -16,6 +16,19 @@ def test_accepts_namespaced_jats_article(tmp_path: Path) -> None:
     assert is_valid_xml(article)
 
 
+def test_accepts_bioc_collection_with_text_passage(tmp_path: Path) -> None:
+    article = tmp_path / "bioc.xml"
+    article.write_text(
+        "<collection><document><passage><text>Full text</text></passage></document></collection>",
+        encoding="utf-8",
+    )
+
+    result = validate_xml_file(article)
+
+    assert result.valid
+    assert "BioC-XML" in result.reason
+
+
 def test_rejects_empty_malformed_and_non_article_xml(tmp_path: Path) -> None:
     empty = tmp_path / "empty.xml"
     empty.write_bytes(b"")
@@ -28,8 +41,14 @@ def test_rejects_empty_malformed_and_non_article_xml(tmp_path: Path) -> None:
         "<article><front><article-title>Title only</article-title></front></article>",
         encoding="utf-8",
     )
+    bioc_metadata = tmp_path / "bioc-metadata.xml"
+    bioc_metadata.write_text(
+        "<collection><document><passage><text>  </text></passage></document></collection>",
+        encoding="utf-8",
+    )
 
     assert not validate_xml_file(empty).valid
     assert not validate_xml_file(malformed).valid
     assert not validate_xml_file(metadata).valid
     assert not validate_xml_file(no_body_text).valid
+    assert not validate_xml_file(bioc_metadata).valid

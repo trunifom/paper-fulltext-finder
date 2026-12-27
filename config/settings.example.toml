@@ -30,7 +30,7 @@ browser_profile_dir = "browser_profile"
 enabled_stages = [1, 2, 3, 4, 5, 7]
 # Stufe 6 (persistenter Browser-Fallback) bewusst nur manuell aktivieren!
 enable_browser_fallback = false
-# Unpaywall-Snapshot lokal (empfohlen ab > 100.000 DOIs/Tag)
+# Lokaler Unpaywall-JSON-Lines-Snapshot (.jsonl oder .jsonl.gz; empfohlen ab > 100.000 DOIs/Tag)
 unpaywall_snapshot_path = ""
 # Timeout pro HTTP-Request in Sekunden
 request_timeout_s = 30.0

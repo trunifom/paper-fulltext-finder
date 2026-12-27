@@ -39,7 +39,11 @@ die weiterhin bereitgestellten `latest_report`-Dateien.
 
 1. **Stufe 1 — Lokaler Cache & Snapshot (`stage1_snapshot.py`)**
    SQLite-Treffer-/Negativ-Cache pruefen; bei sehr hohem Volumen (>100.000 DOIs/Tag)
-   optionalen lokalen Unpaywall-CC0-Snapshot abfragen.
+   optionalen Unpaywall-CC0-Snapshot im JSON-Lines-Format (`.jsonl`/`.jsonl.gz`)
+   abfragen. Der Snapshot wird gestreamt in einen SQLite-Seitenindex im Cache-Ordner
+   eingelesen; DOI-Lookups laden nicht den gesamten Snapshot in den Arbeitsspeicher.
+   Der Index wird anhand Pfad, Dateigroesse und Änderungszeit invalidiert. Nur
+   explizit offene Eintraege mit sicheren HTTPS-PDF-URLs werden angeboten.
 2. **Stufe 2 — Offene Volltext- & XML-APIs (`stage2_open_apis.py`)**
    Unpaywall, OpenAlex und CORE v3 sowie Europe PMC (exakter DOI/PMCID-Abgleich,
    nur explizit Open Access), arXiv (validierte ID ueber die offizielle Atom-API),

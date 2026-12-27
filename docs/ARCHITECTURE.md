@@ -19,6 +19,24 @@ Pro Host gelten damit sowohl die Anfragerate als auch die maximale Parallelitaet
 Secrets bleiben ausschliesslich in Request-Headern bzw. API-Parametern und werden
 nicht in Kandidatenberichte serialisiert.
 
+## Persistente Laufsteuerung
+
+Gespeicherte Läufe und ihre einzelnen Literaturdatensätze liegen in separaten
+SQLite-Tabellen in derselben Datenbank wie der Lookup-Cache. Das Anlegen und
+Speichern jedes Ergebnisses erfolgt dauerhaft; Zugangsdaten werden nicht in
+Laufdaten übernommen.
+
+Die Streamlit-Oberfläche startet je Lauf höchstens einen Hintergrundprozess pro
+Serverprozess. Sie fragt Status und Fortschritt in einem Streamlit-Fragment ab,
+ohne die Oberfläche während Netzwerkzugriffen zu blockieren. Pause und Abbruch
+greifen zwischen zwei Literaturdatensätzen. Ein unterbrochener Datensatz wird
+beim Fortsetzen erneut beansprucht; bereits abgeschlossene Datensätze bleiben
+erhalten. Nach einem Serverneustart können wartende, pausierte, fehlgeschlagene
+oder verwaiste laufende Läufe fortgesetzt werden.
+
+Abgeschlossene Läufe erzeugen JSON-, CSV- und Nacharbeitsberichte je Lauf sowie
+die weiterhin bereitgestellten `latest_report`-Dateien.
+
 1. **Stufe 1 — Lokaler Cache & Snapshot (`stage1_snapshot.py`)**
    SQLite-Treffer-/Negativ-Cache pruefen; bei sehr hohem Volumen (>100.000 DOIs/Tag)
    optionalen lokalen Unpaywall-CC0-Snapshot abfragen.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 from datetime import UTC, datetime, timedelta
@@ -10,6 +11,7 @@ from uuid import uuid4
 
 import httpx
 
+from fulltext_retriever.cache.run_store import RetrievalRunStore
 from fulltext_retriever.cache.sqlite_store import SqliteCacheStore
 from fulltext_retriever.config import Settings
 from fulltext_retriever.exceptions import ProviderNotConfiguredError, RateLimitError
@@ -20,6 +22,7 @@ from fulltext_retriever.models import (
     ReferenceRecord,
     RetrievalCandidate,
     RetrievalResult,
+    RetrievalRunStatus,
     RetrievalStatus,
 )
 from fulltext_retriever.providers.registry import build_default_providers
@@ -223,6 +226,40 @@ async def process_records(
                         )
             results.append(result)
     return results
+
+
+async def process_persisted_run(run_id: str, settings: Settings) -> None:
+    """Process a stored run, honoring pause and cancel requests between records."""
+    store = RetrievalRunStore(settings.cache_db)
+    await store.init()
+    if not await store.start_run(run_id):
+        return
+    dry_run = await store.get_dry_run(run_id)
+
+    while True:
+        run_status = await store.get_status(run_id)
+        if run_status == RetrievalRunStatus.PAUSE_REQUESTED:
+            await store.mark_paused(run_id)
+            await asyncio.sleep(0.5)
+            continue
+        if run_status == RetrievalRunStatus.PAUSED:
+            await asyncio.sleep(0.5)
+            continue
+        if run_status == RetrievalRunStatus.CANCEL_REQUESTED:
+            await store.mark_cancelled(run_id)
+            return
+        if run_status != RetrievalRunStatus.RUNNING:
+            return
+
+        item = await store.claim_next_item(run_id)
+        if item is None:
+            if await store.mark_completed_if_empty(run_id):
+                return
+            await asyncio.sleep(0.1)
+            continue
+
+        results = await process_records([item.record], settings, dry_run=dry_run)
+        await store.save_item_result(item, results[0])
 
 
 def _stage_for_zotero(result: RetrievalResult, settings: Settings) -> None:

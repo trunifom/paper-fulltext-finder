@@ -1,3 +1,4 @@
+import time
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,10 @@ def test_upload_parser_rejects_unsupported_formats() -> None:
 def test_streamlit_app_runs_dry_run_and_exports(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    monkeypatch.setenv("CACHE_DB", str(tmp_path / "cache.sqlite"))
+    monkeypatch.setenv("PDF_DIR", str(tmp_path / "pdf"))
+    monkeypatch.setenv("QUARANTINE_DIR", str(tmp_path / "quarantine"))
+    monkeypatch.setenv("STAGING_ZOTERO_DIR", str(tmp_path / "staging"))
     monkeypatch.setenv("REPORTS_DIR", str(tmp_path / "reports"))
     app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
     assert not app.exception
@@ -39,6 +44,13 @@ def test_streamlit_app_runs_dry_run_and_exports(
     assert not app.exception
 
     app.button(key="run_retrieval").click().run(timeout=30)
+
+    deadline = time.monotonic() + 5
+    while not (tmp_path / "reports" / "latest_report.json").is_file():
+        if time.monotonic() >= deadline:
+            pytest.fail("Der Probelauf hat innerhalb von fünf Sekunden keinen Bericht erstellt.")
+        time.sleep(0.05)
+        app.run(timeout=30)
 
     assert not app.exception
     assert app.success

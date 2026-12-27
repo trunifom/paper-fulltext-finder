@@ -19,6 +19,23 @@ class RetrievalStatus(str, Enum):  # noqa: UP042 - preserve current string conve
     ERROR = "error"
 
 
+class RetrievalRunStatus(str, Enum):  # noqa: UP042 - preserve current string conversion behavior
+    QUEUED = "queued"
+    RUNNING = "running"
+    PAUSE_REQUESTED = "pause_requested"
+    PAUSED = "paused"
+    CANCEL_REQUESTED = "cancel_requested"
+    CANCELLED = "cancelled"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class RetrievalRunItemStatus(str, Enum):  # noqa: UP042 - preserve string conversion behavior
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+
+
 class ReferenceRecord(BaseModel):
     """Normalisierter Datensatz aus CSV, RIS oder BibTeX."""
 
@@ -76,3 +93,26 @@ class CacheEntry(BaseModel):
     saved_path: Path | None = None
     updated_at: datetime
     expires_at: datetime | None = None
+
+
+class RetrievalRunSummary(BaseModel):
+    run_id: str
+    status: RetrievalRunStatus
+    total_records: int
+    completed_records: int
+    dry_run: bool
+    created_at: datetime
+    updated_at: datetime
+    error: str | None = None
+
+    @property
+    def remaining_records(self) -> int:
+        return self.total_records - self.completed_records
+
+
+class RetrievalRunItem(BaseModel):
+    run_id: str
+    position: int
+    record: ReferenceRecord
+    status: RetrievalRunItemStatus
+    result: RetrievalResult | None = None

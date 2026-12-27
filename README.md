@@ -51,6 +51,11 @@ Im Bereich „Einstellungen und Profile“ lassen sich TOML-Profile laden und
 speichern; nicht gespeicherte Formularänderungen lassen sich zurücksetzen.
 API-Schlüssel werden maskiert und standardmäßig nicht in Profile geschrieben;
 `.env` und Umgebungsvariablen überschreiben weiterhin Profilwerte.
+„Logs und Diagnose“ zeigt Konfigurations- und Provider-Status, Speicherorte,
+gefilterte Protokollauszüge und ausschließlich Metadaten der Quarantäne-Dateien.
+Beim Öffnen werden keine Provider kontaktiert. Ein Verbindungstest startet erst
+nach ausdrücklichem Klick eine einzelne, rate-limit-geregelte Anfrage und lädt
+keine Volltexte herunter.
 
 Berichte werden als `latest_report.json`, `latest_report.csv` und
 `latest_follow_up.csv` im konfigurierten Berichtsordner abgelegt. Validierte PDFs

@@ -1,7 +1,9 @@
 import time
 from pathlib import Path
 
+import httpx
 import pytest
+import respx
 from streamlit.testing.v1 import AppTest
 
 from fulltext_retriever.config import Settings, write_settings_profile
@@ -104,3 +106,60 @@ def test_settings_panel_saves_profile_without_secrets(
     app.form_submit_button(key="profile_load_2").click().run(timeout=30)
     assert not app.exception
     assert any("nicht gefunden" in error.value for error in app.error)
+
+
+def test_diagnostics_panel_hides_secret_values_and_does_not_call_providers(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    secret = "diagnostic-test-secret"
+    monkeypatch.setenv("CACHE_DB", str(tmp_path / "cache.sqlite"))
+    monkeypatch.setenv("PDF_DIR", str(tmp_path / "pdf"))
+    monkeypatch.setenv("XML_DIR", str(tmp_path / "xml"))
+    monkeypatch.setenv("QUARANTINE_DIR", str(tmp_path / "quarantine"))
+    monkeypatch.setenv("STAGING_ZOTERO_DIR", str(tmp_path / "staging"))
+    monkeypatch.setenv("REPORTS_DIR", str(tmp_path / "reports"))
+    monkeypatch.setenv("LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.setenv("OPENALEX_API_KEY", secret)
+
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30)
+    app.session_state["diagnostics_panel"] = True
+    with respx.mock:
+        app.run()
+
+    assert not app.exception
+    assert app.dataframe
+    assert all(secret not in str(frame.value) for frame in app.dataframe)
+    assert not (tmp_path / "logs").exists()
+
+
+def test_diagnostics_connection_test_runs_only_after_button_click(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("CACHE_DB", str(tmp_path / "cache.sqlite"))
+    monkeypatch.setenv("PDF_DIR", str(tmp_path / "pdf"))
+    monkeypatch.setenv("XML_DIR", str(tmp_path / "xml"))
+    monkeypatch.setenv("QUARANTINE_DIR", str(tmp_path / "quarantine"))
+    monkeypatch.setenv("STAGING_ZOTERO_DIR", str(tmp_path / "staging"))
+    monkeypatch.setenv("REPORTS_DIR", str(tmp_path / "reports"))
+    monkeypatch.setenv("LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.setenv("CONTACT_EMAIL", "reader@example.org")
+
+    endpoint = (
+        "https://api.unpaywall.org/v2/"
+        "10.0000%2Ffulltext-retriever-diagnostic"
+        "?email=reader%40example.org"
+    )
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30)
+    app.session_state["diagnostics_panel"] = True
+    with respx.mock:
+        route = respx.get(endpoint).mock(return_value=httpx.Response(200, json={}))
+        app.run()
+        assert route.call_count == 0
+
+        app.button(key="test_provider_connection").click().run()
+
+    assert not app.exception
+    assert route.call_count == 1
+    assert any("API-Antwort erhalten" in item.value for item in app.success)

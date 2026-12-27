@@ -25,6 +25,7 @@ from fulltext_retriever.export.report_writer import (
     write_follow_up_list,
     write_json_report,
 )
+from fulltext_retriever.gui.diagnostics_panel import render_diagnostics_panel
 from fulltext_retriever.gui.run_manager import BackgroundRunManager
 from fulltext_retriever.gui.service import parse_uploaded_references
 from fulltext_retriever.models import (
@@ -395,6 +396,7 @@ def _render_settings_panel(settings: Settings) -> None:
 
 
 _render_settings_panel(settings)
+render_diagnostics_panel(settings)
 
 uploaded_files = st.file_uploader(
     "Literaturlisten hochladen",

@@ -100,6 +100,20 @@ async def test_connection_test_summarizes_http_errors_without_request_details(
 
 
 @pytest.mark.asyncio
+async def test_crossref_connection_test_makes_one_metadata_request(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, enabled_stages=[3], max_retries=0)
+    with respx.mock as router:
+        route = router.get("https://api.crossref.org/works").mock(
+            return_value=httpx.Response(200, json={"message": {"items": []}})
+        )
+        result = await run_provider_connection_test("crossref_metadata", settings)
+
+    assert route.call_count == 1
+    assert result.success
+    assert "API-Antwort erhalten" in result.detail
+
+
+@pytest.mark.asyncio
 async def test_connection_test_reports_retry_after_without_exposing_request_details(
     tmp_path: Path,
 ) -> None:

@@ -21,6 +21,22 @@ from fulltext_retriever.providers.base import BaseProvider
 _ATOM_NS = "{http://www.w3.org/2005/Atom}"
 
 
+def openalex_oa_locations(work: dict[str, object]) -> list[dict[str, object]]:
+    """Return only the API-designated best OA location and explicitly OA alternatives."""
+    best_location = work.get("best_oa_location")
+    other_locations = work.get("locations")
+    locations = [
+        best_location,
+        *(other_locations if isinstance(other_locations, list) else []),
+    ]
+    return [
+        location
+        for location in locations
+        if isinstance(location, dict)
+        and (location is best_location or location.get("is_oa") is True)
+    ]
+
+
 class UnpaywallProvider(BaseProvider):
     """Minimale Referenz-Implementierung fuer Unpaywall (<=100.000 Calls/Tag)."""
 
@@ -48,18 +64,31 @@ class UnpaywallProvider(BaseProvider):
             return []
         resp.raise_for_status()
         data = resp.json()
+        if not isinstance(data, dict):
+            raise ProviderUnavailableError("Unpaywall lieferte eine ungültige JSON-Antwort.")
 
         candidates: list[RetrievalCandidate] = []
-        best = data.get("best_oa_location") or {}
-        pdf_url = best.get("url_for_pdf")
-        if pdf_url:
+        oa_locations = data.get("oa_locations")
+        locations = [
+            data.get("best_oa_location"),
+            *(oa_locations if isinstance(oa_locations, list) else []),
+        ]
+        seen_urls: set[str] = set()
+        for location in locations:
+            if not isinstance(location, dict):
+                continue
+            pdf_url = location.get("url_for_pdf")
+            if not isinstance(pdf_url, str) or not pdf_url or pdf_url in seen_urls:
+                continue
+            seen_urls.add(pdf_url)
+            license_value = location.get("license")
             candidates.append(
                 RetrievalCandidate(
                     stage=self.stage,
                     provider=self.name,
                     url=pdf_url,
                     content_kind="pdf",
-                    license_hint=best.get("license"),
+                    license_hint=license_value if isinstance(license_value, str) else None,
                 )
             )
         return candidates
@@ -88,23 +117,22 @@ class OpenAlexProvider(BaseProvider):
         raise_for_openalex_status(response)
 
         work = response.json()
-        locations = [work.get("best_oa_location"), *(work.get("locations") or [])]
+        locations = openalex_oa_locations(work)
         candidates: list[RetrievalCandidate] = []
         seen_urls: set[str] = set()
         for location in locations:
-            if not isinstance(location, dict):
-                continue
             pdf_url = location.get("pdf_url")
-            if not pdf_url or pdf_url in seen_urls:
+            if not isinstance(pdf_url, str) or not pdf_url or pdf_url in seen_urls:
                 continue
             seen_urls.add(pdf_url)
+            license_value = location.get("license")
             candidates.append(
                 RetrievalCandidate(
                     stage=self.stage,
                     provider=self.name,
                     url=pdf_url,
                     content_kind="pdf",
-                    license_hint=location.get("license"),
+                    license_hint=license_value if isinstance(license_value, str) else None,
                 )
             )
         return candidates

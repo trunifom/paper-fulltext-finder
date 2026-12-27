@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import logging
 import shutil
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -53,6 +54,8 @@ async def process_records(
     records: list[ReferenceRecord],
     settings: Settings,
     dry_run: bool = False,
+    *,
+    client: PoliteHttpClient | None = None,
 ) -> list[RetrievalResult]:
     results = [RetrievalResult(record=record) for record in records]
     providers = build_default_providers(settings)
@@ -67,20 +70,70 @@ async def process_records(
     await cache.init()
     states: list[_RecordProcessingState] = []
 
-    async with PoliteHttpClient(settings) as client:
+    async with AsyncExitStack() as stack:
+        http_client = client
+        if http_client is None:
+            http_client = await stack.enter_async_context(PoliteHttpClient(settings))
+        doi_resolver = next(
+            (provider for provider in providers if provider.supports_doi_resolution),
+            None,
+        )
         for result in results:
             rec = result.record
             if not rec.doi:
-                result.status = RetrievalStatus.NOT_FOUND
+                if doi_resolver is None:
+                    result.status = RetrievalStatus.NOT_FOUND
+                    result.attempts.append(
+                        AttemptLog(
+                            stage=1,
+                            provider="sqlite_cache",
+                            outcome="skipped",
+                            detail="Keine DOI vorhanden und kein Titelabgleich aktiviert.",
+                        )
+                    )
+                    continue
+                try:
+                    resolved_doi = await doi_resolver.resolve_doi(rec, http_client, settings)
+                except Exception as exc:
+                    result.status = RetrievalStatus.ERROR
+                    result.attempts.append(
+                        AttemptLog(
+                            stage=doi_resolver.stage,
+                            provider=doi_resolver.name,
+                            outcome="error",
+                            detail=_error_detail(exc),
+                        )
+                    )
+                    logger.warning(
+                        "Provider %s konnte DOI fuer Eintrag %s nicht aufloesen: %s",
+                        doi_resolver.name,
+                        rec.source_id,
+                        _error_detail(exc),
+                    )
+                    continue
+                if not resolved_doi:
+                    result.status = RetrievalStatus.NOT_FOUND
+                    result.attempts.append(
+                        AttemptLog(
+                            stage=doi_resolver.stage,
+                            provider=doi_resolver.name,
+                            outcome="no_match",
+                            detail=(
+                                "Kein eindeutiger Crossref-Titelabgleich oberhalb der "
+                                "konfigurierten Ähnlichkeitsschwelle."
+                            ),
+                        )
+                    )
+                    continue
+                rec.doi = resolved_doi
                 result.attempts.append(
                     AttemptLog(
-                        stage=1,
-                        provider="sqlite_cache",
-                        outcome="skipped",
-                        detail="Kein DOI zum Nachschlagen vorhanden.",
+                        stage=doi_resolver.stage,
+                        provider=doi_resolver.name,
+                        outcome="doi_resolved",
+                        detail="DOI durch konservativen Crossref-Titelabgleich ermittelt.",
                     )
                 )
-                continue
 
             cache_key = rec.doi.lower()
             cached = await cache.get(cache_key)
@@ -155,6 +208,8 @@ async def process_records(
             states.append(_RecordProcessingState(result=result, cache_key=cache_key))
 
         for provider in providers:
+            if provider.supports_doi_resolution:
+                continue
             active_states = [
                 state for state in states if state.result.status == RetrievalStatus.PENDING
             ]
@@ -163,7 +218,7 @@ async def process_records(
             try:
                 batch_results = await provider.find_candidates_batch(
                     [state.result.record for state in active_states],
-                    client,
+                    http_client,
                     settings,
                 )
                 if len(batch_results) != len(active_states):
@@ -209,7 +264,7 @@ async def process_records(
                 await _process_candidates(
                     state,
                     candidates,
-                    client,
+                    http_client,
                     cache,
                     settings,
                 )
@@ -353,30 +408,41 @@ async def process_persisted_run(run_id: str, settings: Settings) -> None:
         return
     dry_run = await store.get_dry_run(run_id)
 
-    while True:
-        run_status = await store.get_status(run_id)
-        if run_status == RetrievalRunStatus.PAUSE_REQUESTED:
-            await store.mark_paused(run_id)
-            await asyncio.sleep(0.5)
-            continue
-        if run_status == RetrievalRunStatus.PAUSED:
-            await asyncio.sleep(0.5)
-            continue
-        if run_status == RetrievalRunStatus.CANCEL_REQUESTED:
-            await store.mark_cancelled(run_id)
-            return
-        if run_status != RetrievalRunStatus.RUNNING:
-            return
-
-        item = await store.claim_next_item(run_id)
-        if item is None:
-            if await store.mark_completed_if_empty(run_id):
+    async with AsyncExitStack() as stack:
+        client = (
+            await stack.enter_async_context(PoliteHttpClient(settings))
+            if not dry_run
+            else None
+        )
+        while True:
+            run_status = await store.get_status(run_id)
+            if run_status == RetrievalRunStatus.PAUSE_REQUESTED:
+                await store.mark_paused(run_id)
+                await asyncio.sleep(0.5)
+                continue
+            if run_status == RetrievalRunStatus.PAUSED:
+                await asyncio.sleep(0.5)
+                continue
+            if run_status == RetrievalRunStatus.CANCEL_REQUESTED:
+                await store.mark_cancelled(run_id)
                 return
-            await asyncio.sleep(0.1)
-            continue
+            if run_status != RetrievalRunStatus.RUNNING:
+                return
 
-        results = await process_records([item.record], settings, dry_run=dry_run)
-        await store.save_item_result(item, results[0])
+            item = await store.claim_next_item(run_id)
+            if item is None:
+                if await store.mark_completed_if_empty(run_id):
+                    return
+                await asyncio.sleep(0.1)
+                continue
+
+            results = await process_records(
+                [item.record],
+                settings,
+                dry_run=dry_run,
+                client=client,
+            )
+            await store.save_item_result(item, results[0])
 
 
 def _stage_for_zotero(result: RetrievalResult, settings: Settings) -> None:

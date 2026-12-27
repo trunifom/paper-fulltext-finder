@@ -4,6 +4,8 @@
 contact_email = ""
 user_agent_app = "fulltext-retriever/0.1.0"
 log_level = "INFO"
+# Optional: OpenURL-Basisadresse der Hochschulbibliothek (HTTPS)
+institutional_resolver_url = ""
 
 [api_keys]
 openalex_api_key = ""
@@ -35,7 +37,7 @@ enabled_stages = [1, 2, 3, 4, 5, 7]
 # Reihenfolge nur innerhalb derselben Stufe; nicht aufgeführte Provider bleiben dahinter.
 provider_order = [
   "local_snapshot", "unpaywall", "openalex", "core_v3", "europepmc_chain",
-  "arxiv", "zenodo", "open_research_europe", "dblp", "semantic_scholar",
+  "arxiv", "zenodo", "open_research_europe", "crossref_metadata", "dblp", "semantic_scholar",
   "openaire_graph", "datacite_versions", "publisher_tdm", "fair_signposting",
   "wayback_archive"
 ]
@@ -61,6 +63,10 @@ max_concurrency = 6
 max_version_candidates = 5
 # Maximale Zahl der neuesten Wayback-PDF-Aufnahmen je DOI
 max_wayback_candidates = 5
+# DOI-Abgleich für Einträge ohne DOI: konservative Titelähnlichkeit und Jahresprüfung
+crossref_title_match_threshold = 0.92
+crossref_max_results = 5
+crossref_year_tolerance = 2
 # Optional: vollständige URL eines OAI-PMH-Endpunkts mit OpenAIRE-JATS-Unterstützung
 open_research_europe_oai_endpoint = ""
 # Wayback nur für bekannte OA-Repositorien abfragen, niemals für Verlags-/Paywall-Hosts

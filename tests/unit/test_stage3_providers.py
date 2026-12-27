@@ -5,10 +5,12 @@ import pytest
 import respx
 
 from fulltext_retriever.config import Settings
+from fulltext_retriever.exceptions import ProviderUnavailableError
 from fulltext_retriever.http.client import PoliteHttpClient
 from fulltext_retriever.models import ReferenceRecord
 from fulltext_retriever.providers.registry import build_default_providers
 from fulltext_retriever.providers.stage3_preprints import (
+    CrossrefMetadataProvider,
     DataCiteVersionProvider,
     DblpProvider,
     OpenAireGraphProvider,
@@ -18,6 +20,10 @@ from fulltext_retriever.providers.stage3_preprints import (
 
 def _record() -> ReferenceRecord:
     return ReferenceRecord(source_file="test.ris", doi="10.1000/example")
+
+
+def _record_without_doi(title: str, year: int | None = 2024) -> ReferenceRecord:
+    return ReferenceRecord(source_file="test.ris", title=title, year=year)
 
 
 def _settings(tmp_path: Path, **overrides: object) -> Settings:
@@ -62,6 +68,120 @@ async def test_dblp_returns_only_exact_doi_pdf_links(tmp_path: Path) -> None:
 
     assert route.call_count == 1
     assert [candidate.url for candidate in candidates] == ["https://repo.example.org/paper.pdf"]
+
+
+@pytest.mark.asyncio
+async def test_dblp_rejects_non_json_success_response(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, max_retries=0)
+    with respx.mock:
+        respx.get("https://dblp.org/search/publ/api").mock(
+            return_value=httpx.Response(202, text="processing")
+        )
+        async with PoliteHttpClient(settings) as client:
+            with pytest.raises(
+                ProviderUnavailableError,
+                match="DBLP lieferte keine gültige JSON-Antwort",
+            ):
+                await DblpProvider().find_candidates(_record(), client, settings)
+
+
+@pytest.mark.asyncio
+async def test_dblp_rejects_malformed_json_response(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, max_retries=0)
+    with respx.mock:
+        respx.get("https://dblp.org/search/publ/api").mock(
+            return_value=httpx.Response(200, json={"result": []})
+        )
+        async with PoliteHttpClient(settings) as client:
+            with pytest.raises(ProviderUnavailableError, match="unvollständige Trefferantwort"):
+                await DblpProvider().find_candidates(_record(), client, settings)
+
+
+@pytest.mark.asyncio
+async def test_crossref_resolves_high_confidence_title_with_matching_year(
+    tmp_path: Path,
+) -> None:
+    title = "A comprehensive review of stress questionnaire validation"
+    settings = _settings(tmp_path, contact_email="reader@example.org")
+    with respx.mock as router:
+        route = router.get("https://api.crossref.org/works").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "message": {
+                        "items": [
+                            {
+                                "DOI": "10.1234/strong-match",
+                                "title": [title.lower()],
+                                "issued": {"date-parts": [[2023]]},
+                            },
+                            {
+                                "DOI": "10.1234/wrong-year",
+                                "title": [title],
+                                "issued": {"date-parts": [[2010]]},
+                            },
+                            {
+                                "DOI": "10.1234/weak-match",
+                                "title": ["Stress and wellbeing in a different population"],
+                                "issued": {"date-parts": [[2024]]},
+                            },
+                        ]
+                    }
+                },
+            )
+        )
+        async with PoliteHttpClient(settings) as client:
+            doi = await CrossrefMetadataProvider().resolve_doi(
+                _record_without_doi(title), client, settings
+            )
+
+    assert doi == "10.1234/strong-match"
+    assert route.calls[0].request.url.params["mailto"] == "reader@example.org"
+    assert route.calls[0].request.url.params["rows"] == "5"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "items",
+    [
+        [
+            {
+                "DOI": "10.1234/weak",
+                "title": ["An unrelated article"],
+                "issued": {"date-parts": [[2024]]},
+            }
+        ],
+        [
+            {
+                "DOI": "10.1234/first",
+                "title": ["A comprehensive review of stress questionnaire validation"],
+                "issued": {"date-parts": [[2024]]},
+            },
+            {
+                "DOI": "10.1234/second",
+                "title": ["A comprehensive review of stress questionnaire validation"],
+                "issued": {"date-parts": [[2024]]},
+            },
+        ],
+    ],
+)
+async def test_crossref_rejects_weak_or_ambiguous_title_match(
+    tmp_path: Path,
+    items: list[dict[str, object]],
+) -> None:
+    settings = _settings(tmp_path)
+    with respx.mock:
+        respx.get("https://api.crossref.org/works").mock(
+            return_value=httpx.Response(200, json={"message": {"items": items}})
+        )
+        async with PoliteHttpClient(settings) as client:
+            doi = await CrossrefMetadataProvider().resolve_doi(
+                _record_without_doi("A comprehensive review of stress questionnaire validation"),
+                client,
+                settings,
+            )
+
+    assert doi is None
 
 
 @pytest.mark.asyncio
@@ -168,7 +288,7 @@ async def test_openaire_returns_pdf_only_from_exact_open_access_product(tmp_path
 
     assert route.call_count == 1
     assert route.calls[0].request.url.params["filter"] == (
-        "type:publication,ids.doi:10.1000/example"
+        "ids.doi:10.1000/example"
     )
     assert [candidate.url for candidate in candidates] == [
         "https://repository.example.org/article.pdf"
@@ -235,6 +355,7 @@ def test_provider_factory_registers_stage3_only_when_enabled(tmp_path: Path) -> 
     settings = _settings(tmp_path, enabled_stages=[3])
 
     assert [provider.name for provider in build_default_providers(settings)] == [
+        "crossref_metadata",
         "dblp",
         "semantic_scholar",
         "openaire_graph",

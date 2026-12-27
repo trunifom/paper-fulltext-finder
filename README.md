@@ -58,6 +58,15 @@ Im Bereich „Einstellungen und Profile“ lassen sich TOML-Profile laden und
 speichern; nicht gespeicherte Formularänderungen lassen sich zurücksetzen.
 API-Schlüssel werden maskiert und standardmäßig nicht in Profile geschrieben;
 `.env` und Umgebungsvariablen überschreiben weiterhin Profilwerte.
+Einträge ohne DOI können bei aktiver Stufe 3 über einen konservativen
+Crossref-Titelabgleich aufgelöst werden. Ein DOI wird nur bei ausreichender
+Titelähnlichkeit und passendem Jahr übernommen; mehrdeutige Treffer bleiben
+offen. Schwelle, Trefferzahl und Jahrestoleranz sind in den Einstellungen
+anpassbar. Optional kann `INSTITUTIONAL_RESOLVER_URL` (oder das Feld
+`institutional_resolver_url` im TOML-Profil) auf die HTTPS-OpenURL-Basisadresse
+der Hochschulbibliothek gesetzt werden. Die Ergebnistabelle zeigt dann einen
+Link zur Bibliothek; die Anwendung verarbeitet dabei keine Zugangsdaten und
+umgeht keine Zugriffsbeschränkungen.
 „Logs und Diagnose“ zeigt Konfigurations- und Provider-Status, Speicherorte,
 gefilterte Protokollauszüge und ausschließlich Metadaten der Quarantäne-Dateien.
 Beim Öffnen werden keine Provider kontaktiert. Ein Verbindungstest startet erst

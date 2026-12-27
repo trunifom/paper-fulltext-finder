@@ -5,6 +5,7 @@ import pytest
 
 from fulltext_retriever.cache.run_store import RetrievalRunStore
 from fulltext_retriever.config import Settings
+from fulltext_retriever.http.client import PoliteHttpClient
 from fulltext_retriever.models import ReferenceRecord, RetrievalResult, RetrievalStatus
 from fulltext_retriever.pipeline import process_persisted_run
 
@@ -38,13 +39,19 @@ async def test_persistent_run_pauses_between_records_and_resumes(
     first_record_started = asyncio.Event()
     release_first_record = asyncio.Event()
     processed: list[str | None] = []
+    client_instances: list[PoliteHttpClient | None] = []
 
     async def fake_process_records(
-        batch: list[ReferenceRecord], run_settings: Settings, dry_run: bool = False
+        batch: list[ReferenceRecord],
+        run_settings: Settings,
+        dry_run: bool = False,
+        *,
+        client: PoliteHttpClient | None = None,
     ) -> list[RetrievalResult]:
         assert run_settings == settings
         assert not dry_run
         processed.append(batch[0].doi)
+        client_instances.append(client)
         if len(processed) == 1:
             first_record_started.set()
             await release_first_record.wait()
@@ -74,6 +81,9 @@ async def test_persistent_run_pauses_between_records_and_resumes(
     assert completed.status.value == "completed"
     assert completed.completed_records == 2
     assert processed == ["10.1234/0", "10.1234/1"]
+    assert len(client_instances) == 2
+    assert client_instances[0] is not None
+    assert client_instances[0] is client_instances[1]
 
 
 @pytest.mark.asyncio
@@ -92,7 +102,11 @@ async def test_persistent_run_cancel_leaves_unprocessed_records_resumable(
     release_first_record = asyncio.Event()
 
     async def fake_process_records(
-        batch: list[ReferenceRecord], run_settings: Settings, dry_run: bool = False
+        batch: list[ReferenceRecord],
+        run_settings: Settings,
+        dry_run: bool = False,
+        *,
+        client: PoliteHttpClient | None = None,
     ) -> list[RetrievalResult]:
         first_record_started.set()
         await release_first_record.wait()

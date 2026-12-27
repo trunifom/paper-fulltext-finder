@@ -19,6 +19,7 @@ from fulltext_retriever.providers.stage2_open_apis import (
     EuropePmcChainProvider,
     OpenAlexProvider,
     OpenResearchEuropeOaiProvider,
+    UnpaywallProvider,
     ZenodoProvider,
 )
 
@@ -46,7 +47,8 @@ async def test_openalex_returns_unique_pdf_locations(tmp_path: Path) -> None:
                     "best_oa_location": {"pdf_url": pdf_url, "license": "cc-by"},
                     "locations": [
                         {"pdf_url": pdf_url},
-                        {"pdf_url": "https://other.example.org/paper.pdf"},
+                        {"pdf_url": "https://other.example.org/paper.pdf", "is_oa": True},
+                        {"pdf_url": "https://closed.example.org/paper.pdf", "is_oa": False},
                     ],
                 },
             )
@@ -62,6 +64,53 @@ async def test_openalex_returns_unique_pdf_locations(tmp_path: Path) -> None:
         "https://other.example.org/paper.pdf",
     ]
     assert candidates[0].license_hint == "cc-by"
+
+
+@pytest.mark.asyncio
+async def test_unpaywall_checks_all_unique_oa_pdf_locations(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, contact_email="reader@example.org")
+    with respx.mock as router:
+        route = router.get(
+            "https://api.unpaywall.org/v2/10.1000%2Fexample?email=reader%40example.org"
+        ).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "best_oa_location": {
+                        "url_for_pdf": "https://repo.example.org/best.pdf",
+                        "license": "cc-by",
+                    },
+                    "oa_locations": [
+                        {"url_for_pdf": "https://repo.example.org/best.pdf", "license": "cc-by"},
+                        {"url_for_pdf": "https://other.example.org/alternate.pdf"},
+                        {"url_for_pdf": None},
+                    ],
+                },
+            )
+        )
+        async with PoliteHttpClient(settings) as client:
+            candidates = await UnpaywallProvider().find_candidates(
+                _record(), client, settings
+            )
+
+    assert route.call_count == 1
+    assert [candidate.url for candidate in candidates] == [
+        "https://repo.example.org/best.pdf",
+        "https://other.example.org/alternate.pdf",
+    ]
+    assert candidates[0].license_hint == "cc-by"
+
+
+@pytest.mark.asyncio
+async def test_unpaywall_rejects_non_object_response(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, contact_email="reader@example.org")
+    with respx.mock:
+        respx.get(
+            "https://api.unpaywall.org/v2/10.1000%2Fexample?email=reader%40example.org"
+        ).mock(return_value=httpx.Response(200, json=[]))
+        async with PoliteHttpClient(settings) as client:
+            with pytest.raises(ProviderUnavailableError, match="ungültige JSON-Antwort"):
+                await UnpaywallProvider().find_candidates(_record(), client, settings)
 
 
 @pytest.mark.asyncio
@@ -412,6 +461,7 @@ def test_provider_factory_applies_order_and_disables_providers(tmp_path: Path) -
         "europepmc_chain",
         "open_research_europe",
         "dblp",
+        "crossref_metadata",
         "openaire_graph",
         "datacite_versions",
     ]

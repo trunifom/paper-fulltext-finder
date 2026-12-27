@@ -16,6 +16,7 @@ from fulltext_retriever.providers.stage2_open_apis import (
     ZenodoProvider,
 )
 from fulltext_retriever.providers.stage3_preprints import (
+    CrossrefMetadataProvider,
     DataCiteVersionProvider,
     DblpProvider,
     OpenAireGraphProvider,
@@ -46,6 +47,7 @@ def build_default_providers(settings: Settings) -> list[BaseProvider]:
     if 3 in settings.enabled_stages:
         providers.extend(
             (
+                CrossrefMetadataProvider(),
                 DblpProvider(),
                 SemanticScholarProvider(),
                 OpenAireGraphProvider(),

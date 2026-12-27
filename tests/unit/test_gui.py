@@ -40,6 +40,10 @@ def test_streamlit_app_runs_dry_run_and_exports(
     monkeypatch.setenv("STAGING_ZOTERO_DIR", str(tmp_path / "staging"))
     monkeypatch.setenv("REPORTS_DIR", str(tmp_path / "reports"))
     monkeypatch.setenv("OUTPUT_DIR", str(tmp_path / "outputs"))
+    monkeypatch.setenv(
+        "INSTITUTIONAL_RESOLVER_URL",
+        "https://library.example.edu/openurl",
+    )
     app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
     assert not app.exception
 
@@ -74,6 +78,9 @@ def test_streamlit_app_runs_dry_run_and_exports(
     assert (summary.output_dir / "reports" / f"{run_id}_report.csv").is_file()
     assert (summary.output_dir / "reports" / f"{run_id}_follow_up.csv").is_file()
     assert app.dataframe[-1].value["Status"].tolist() == ["Ausstehend"]
+    assert app.dataframe[-1].value["Hochschulresolver"].tolist() == [
+        "https://library.example.edu/openurl?url_ver=Z39.88-2004&rft_id=info%3Adoi%2F10.1234%2Fexample&rft.atitle=Example+paper"
+    ]
 
 
 def test_settings_panel_saves_profile_without_secrets(

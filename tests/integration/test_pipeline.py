@@ -7,10 +7,14 @@ import pikepdf
 import pytest
 import respx
 
+from fulltext_retriever.cache.sqlite_store import SqliteCacheStore
 from fulltext_retriever.config import Settings
 from fulltext_retriever.models import ReferenceRecord, RetrievalStatus
 from fulltext_retriever.pipeline import process_records
-from fulltext_retriever.providers.stage3_preprints import SemanticScholarProvider
+from fulltext_retriever.providers.stage3_preprints import (
+    CrossrefMetadataProvider,
+    SemanticScholarProvider,
+)
 
 
 def _make_pdf(path: Path) -> bytes:
@@ -86,6 +90,47 @@ async def test_process_records_batches_semantic_scholar_dois(
         RetrievalStatus.NOT_FOUND,
         RetrievalStatus.NOT_FOUND,
     ]
+
+
+async def test_process_records_resolves_missing_doi_without_empty_cache_key(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    title = "A review of stress questionnaire validation"
+    settings = _settings(tmp_path, enabled_stages=[3], max_retries=0)
+    monkeypatch.setattr(
+        "fulltext_retriever.pipeline.build_default_providers",
+        lambda _settings: [CrossrefMetadataProvider()],
+    )
+    record = ReferenceRecord(source_file="input.ris", title=title, year=2024)
+
+    with respx.mock as router:
+        route = router.get("https://api.crossref.org/works").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "message": {
+                        "items": [
+                            {
+                                "DOI": "https://doi.org/10.1234/resolved",
+                                "title": [title],
+                                "issued": {"date-parts": [[2024]]},
+                            }
+                        ]
+                    }
+                },
+            )
+        )
+        results = await process_records([record], settings)
+
+    result = results[0]
+    assert route.call_count == 1
+    assert result.record.doi == "10.1234/resolved"
+    assert result.status == RetrievalStatus.NOT_FOUND
+    assert result.attempts[0].outcome == "doi_resolved"
+    cache = SqliteCacheStore(settings.cache_db)
+    assert await cache.get("10.1234/resolved") is not None
+    assert await cache.get("") is None
 
 
 async def test_process_records_downloads_and_caches_valid_pdf(tmp_path: Path) -> None:

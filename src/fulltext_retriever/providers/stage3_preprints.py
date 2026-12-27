@@ -3,20 +3,97 @@
 from __future__ import annotations
 
 import logging
+import re
+import unicodedata
+from difflib import SequenceMatcher
 from urllib.parse import quote, urlparse
 
 import httpx
 
 from fulltext_retriever.config import Settings
-from fulltext_retriever.exceptions import RateLimitError
+from fulltext_retriever.exceptions import ProviderUnavailableError, RateLimitError
 from fulltext_retriever.http.client import PoliteHttpClient
 from fulltext_retriever.ingest.normalizer import normalize_doi
 from fulltext_retriever.models import ReferenceRecord, RetrievalCandidate
 from fulltext_retriever.providers.base import BaseProvider, ProviderBatchResult
-from fulltext_retriever.providers.stage2_open_apis import raise_for_openalex_status
+from fulltext_retriever.providers.stage2_open_apis import (
+    openalex_oa_locations,
+    raise_for_openalex_status,
+)
 
 logger = logging.getLogger(__name__)
 _MAX_SEMANTIC_SCHOLAR_BATCH_SIZE = 500
+
+
+class CrossrefMetadataProvider(BaseProvider):
+    """Resolve missing DOIs using a conservative Crossref bibliographic title match."""
+
+    stage = 3
+    name = "crossref_metadata"
+    supports_doi_resolution = True
+
+    async def find_candidates(
+        self,
+        record: ReferenceRecord,
+        client: PoliteHttpClient,
+        settings: Settings,
+    ) -> list[RetrievalCandidate]:
+        return []
+
+    async def resolve_doi(
+        self,
+        record: ReferenceRecord,
+        client: PoliteHttpClient,
+        settings: Settings,
+    ) -> str | None:
+        if record.doi or not record.title or not record.title.strip():
+            return None
+        params: dict[str, str | int] = {
+            "query.bibliographic": record.title.strip(),
+            "rows": settings.crossref_max_results,
+        }
+        if settings.contact_email.strip():
+            params["mailto"] = settings.contact_email.strip()
+        response = await client.get("https://api.crossref.org/works", params=params)
+        if response.status_code == 404:
+            return None
+        response.raise_for_status()
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise ProviderUnavailableError(
+                "Crossref lieferte keine gültige JSON-Metadatenantwort."
+            ) from exc
+
+        message = payload.get("message") if isinstance(payload, dict) else None
+        items = message.get("items") if isinstance(message, dict) else None
+        if not isinstance(items, list):
+            raise ProviderUnavailableError(
+                "Crossref lieferte keine gültige Trefferliste für den Titelabgleich."
+            )
+
+        matches: dict[str, float] = {}
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            doi = normalize_doi(item.get("DOI"))
+            titles = item.get("title")
+            title = titles[0] if isinstance(titles, list) and titles else None
+            if not doi or not isinstance(title, str):
+                continue
+            similarity = _title_similarity(record.title, title)
+            if similarity < settings.crossref_title_match_threshold:
+                continue
+            if not _crossref_year_matches(item, record.year, settings.crossref_year_tolerance):
+                continue
+            matches[doi] = max(matches.get(doi, 0.0), similarity)
+
+        if not matches:
+            return None
+        ranked = sorted(matches.items(), key=lambda item: (-item[1], item[0]))
+        if len(ranked) > 1 and ranked[0][1] == ranked[1][1]:
+            return None
+        return ranked[0][0]
 
 
 class DblpProvider(BaseProvider):
@@ -41,10 +118,25 @@ class DblpProvider(BaseProvider):
         if response.status_code == 404:
             return []
         response.raise_for_status()
-        payload = response.json()
-        hits = payload.get("result", {}).get("hits", {}).get("hit", [])
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise ProviderUnavailableError(
+                "DBLP lieferte keine gültige JSON-Antwort; später erneut versuchen."
+            ) from exc
+        if not isinstance(payload, dict):
+            raise ProviderUnavailableError("DBLP lieferte ein unerwartetes JSON-Format.")
+        result_payload = payload.get("result")
+        hit_collection = (
+            result_payload.get("hits") if isinstance(result_payload, dict) else None
+        )
+        if not isinstance(hit_collection, dict):
+            raise ProviderUnavailableError("DBLP lieferte eine unvollständige Trefferantwort.")
+        hits = hit_collection.get("hit", [])
         if isinstance(hits, dict):
             hits = [hits]
+        if not isinstance(hits, list):
+            raise ProviderUnavailableError("DBLP lieferte eine ungültige Trefferliste.")
 
         candidates: list[RetrievalCandidate] = []
         for hit in hits:
@@ -154,7 +246,7 @@ class OpenAireGraphProvider(BaseProvider):
         response = await client.get(
             "https://api.openaire.eu/graph/v4/research-products",
             params={
-                "filter": f"type:publication,ids.doi:{doi}",
+                "filter": f"ids.doi:{doi}",
                 "page_size": 10,
             },
             headers=headers,
@@ -280,20 +372,19 @@ class DataCiteVersionProvider(BaseProvider):
                 continue
             if normalize_doi(work.get("doi")) != related_doi:
                 continue
-            locations = [work.get("best_oa_location"), *(work.get("locations") or [])]
+            locations = openalex_oa_locations(work)
             for location in locations:
-                if not isinstance(location, dict):
-                    continue
                 pdf_url = location.get("pdf_url")
                 if not isinstance(pdf_url, str) or not _is_https_url(pdf_url):
                     continue
+                license_value = location.get("license")
                 candidates.append(
                     RetrievalCandidate(
                         stage=self.stage,
                         provider=self.name,
                         url=pdf_url,
                         content_kind="pdf",
-                        license_hint=location.get("license"),
+                        license_hint=license_value if isinstance(license_value, str) else None,
                         note=f"Open-access version related to DOI {doi}",
                     )
                 )
@@ -351,6 +442,31 @@ def _related_version_dois(events: object, source_doi: str) -> list[str]:
 def _is_https_url(value: str) -> bool:
     parsed = urlparse(value)
     return parsed.scheme == "https" and parsed.hostname is not None
+
+
+def _title_similarity(first: str, second: str) -> float:
+    def normalize(value: str) -> str:
+        decomposed = unicodedata.normalize("NFKD", value.casefold())
+        without_marks = "".join(
+            character for character in decomposed if not unicodedata.combining(character)
+        )
+        return " ".join(re.findall(r"[a-z0-9]+", without_marks))
+
+    normalized_first = normalize(first)
+    normalized_second = normalize(second)
+    if not normalized_first or not normalized_second:
+        return 0.0
+    return SequenceMatcher(None, normalized_first, normalized_second).ratio()
+
+
+def _crossref_year_matches(item: dict[str, object], year: int | None, tolerance: int) -> bool:
+    if year is None:
+        return True
+    issued = item.get("issued")
+    date_parts = issued.get("date-parts") if isinstance(issued, dict) else None
+    first_date = date_parts[0] if isinstance(date_parts, list) and date_parts else None
+    candidate_year = first_date[0] if isinstance(first_date, list) and first_date else None
+    return not isinstance(candidate_year, int) or abs(candidate_year - year) <= tolerance
 
 
 def _is_https_pdf_url(value: object) -> bool:

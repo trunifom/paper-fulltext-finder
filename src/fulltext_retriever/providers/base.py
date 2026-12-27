@@ -19,6 +19,7 @@ class ProviderBatchResult:
 class BaseProvider(ABC):
     stage: int = 0
     name: str = "base"
+    supports_doi_resolution: bool = False
 
     @abstractmethod
     async def find_candidates(
@@ -45,3 +46,12 @@ class BaseProvider(ABC):
             else:
                 results.append(ProviderBatchResult(candidates=candidates))
         return results
+
+    async def resolve_doi(
+        self,
+        record: ReferenceRecord,
+        client: PoliteHttpClient,
+        settings: Settings,
+    ) -> str | None:
+        """Resolve a missing DOI when this provider is configured as a metadata resolver."""
+        return None

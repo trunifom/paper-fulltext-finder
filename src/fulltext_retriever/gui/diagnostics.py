@@ -13,7 +13,11 @@ from xml.etree import ElementTree
 import httpx
 
 from fulltext_retriever.config import PROFILE_SECRET_FIELDS, Settings
-from fulltext_retriever.exceptions import ProviderNotConfiguredError, RateLimitError
+from fulltext_retriever.exceptions import (
+    ProviderNotConfiguredError,
+    ProviderUnavailableError,
+    RateLimitError,
+)
 from fulltext_retriever.http.client import PoliteHttpClient
 from fulltext_retriever.models import ReferenceRecord
 from fulltext_retriever.providers.registry import build_default_providers
@@ -130,6 +134,13 @@ def provider_statuses(settings: Settings) -> list[ProviderStatus]:
             else "OAI-Endpunkt fehlt.",
         ),
         ("dblp", "DBLP", 3, True, "Keine Zugangsdaten erforderlich."),
+        (
+            "crossref_metadata",
+            "Crossref-Titelabgleich",
+            3,
+            True,
+            "Öffentliche Metadatenabfrage; Kontakt-E-Mail wird optional mitgesendet.",
+        ),
         (
             "semantic_scholar",
             "Semantic Scholar",
@@ -329,7 +340,11 @@ async def test_provider_connection(
     record = _connection_test_record(provider_name, settings)
     try:
         async with PoliteHttpClient(settings) as client:
-            candidates = await provider.find_candidates(record, client, settings)
+            if provider.supports_doi_resolution:
+                await provider.resolve_doi(record, client, settings)
+                candidates = []
+            else:
+                candidates = await provider.find_candidates(record, client, settings)
     except ProviderNotConfiguredError:
         return ConnectionTestResult(
             provider=provider_name,
@@ -359,6 +374,12 @@ async def test_provider_connection(
             success=False,
             detail=f"Netzwerkfehler ({type(exc).__name__}).",
         )
+    except ProviderUnavailableError as exc:
+        return ConnectionTestResult(
+            provider=provider_name,
+            success=False,
+            detail=str(exc),
+        )
     except (ValueError, ElementTree.ParseError) as exc:
         return ConnectionTestResult(
             provider=provider_name,
@@ -373,7 +394,7 @@ async def test_provider_connection(
 
 
 def _connection_test_record(provider_name: str, settings: Settings) -> ReferenceRecord:
-    doi = _DOI_TEST_VALUE
+    doi = None if provider_name == "crossref_metadata" else _DOI_TEST_VALUE
     if provider_name == "publisher_tdm":
         if settings.elsevier_api_key:
             doi = "10.1016/j.diagnostic.2026.01.001"
@@ -387,6 +408,11 @@ def _connection_test_record(provider_name: str, settings: Settings) -> Reference
     record = ReferenceRecord(
         source_file="provider-diagnostic",
         doi=doi,
+        title=(
+            "fulltext-retriever provider connection test"
+            if provider_name == "crossref_metadata"
+            else None
+        ),
         source_id="oai:fulltext-retriever:diagnostic",
         arxiv_id="2101.12345",
     )

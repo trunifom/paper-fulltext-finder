@@ -55,6 +55,44 @@ def test_environment_values_override_toml_profile(
     assert settings.contact_email == "environment@example.org"
 
 
+def test_institutional_resolver_and_crossref_settings_round_trip(tmp_path: Path) -> None:
+    settings = Settings(
+        institutional_resolver_url="https://library.example.edu/openurl",
+        crossref_title_match_threshold=0.95,
+        crossref_max_results=8,
+        crossref_year_tolerance=1,
+    )
+    profile = tmp_path / "settings.toml"
+
+    write_settings_profile(profile, settings)
+    loaded = Settings.from_profile(profile, rate_limits_path=None)
+
+    assert loaded.institutional_resolver_url == "https://library.example.edu/openurl"
+    assert loaded.crossref_title_match_threshold == 0.95
+    assert loaded.crossref_max_results == 8
+    assert loaded.crossref_year_tolerance == 1
+
+
+@pytest.mark.parametrize(
+    "resolver_url",
+    [
+        "http://library.example.edu/openurl",
+        "https://user:password@library.example.edu/openurl",
+        "not-a-url",
+    ],
+)
+def test_institutional_resolver_requires_https_without_embedded_credentials(
+    resolver_url: str,
+) -> None:
+    with pytest.raises(ValueError, match="gültige HTTPS-Adresse"):
+        Settings(institutional_resolver_url=resolver_url)
+
+
+def test_crossref_title_threshold_must_be_positive() -> None:
+    with pytest.raises(ValueError):
+        Settings(crossref_title_match_threshold=0)
+
+
 def test_invalid_toml_settings_raise_configuration_error(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

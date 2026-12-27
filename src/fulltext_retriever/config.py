@@ -7,6 +7,7 @@ import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 from uuid import uuid4
 
 from pydantic import BaseModel, Field, field_validator
@@ -21,6 +22,7 @@ _PROFILE_SECTION_MAP: dict[str, dict[str, str]] = {
         "contact_email": "contact_email",
         "user_agent_app": "user_agent_app",
         "log_level": "log_level",
+        "institutional_resolver_url": "institutional_resolver_url",
     },
     "api_keys": {
         "openalex_api_key": "openalex_api_key",
@@ -65,6 +67,9 @@ _PROFILE_SECTION_MAP: dict[str, dict[str, str]] = {
         "max_wayback_candidates": "max_wayback_candidates",
         "wayback_allowed_domains": "wayback_allowed_domains",
         "open_research_europe_oai_endpoint": "open_research_europe_oai_endpoint",
+        "crossref_title_match_threshold": "crossref_title_match_threshold",
+        "crossref_max_results": "crossref_max_results",
+        "crossref_year_tolerance": "crossref_year_tolerance",
     },
     "validation": {
         "min_pdf_bytes": "min_pdf_bytes",
@@ -99,6 +104,7 @@ class Settings(BaseSettings):
     # Kontakt / Polite Pool
     contact_email: str = ""
     user_agent_app: str = "fulltext-retriever/0.1.0"
+    institutional_resolver_url: str | None = None
 
     # Stufe 2: Offene APIs
     openalex_api_key: str | None = None
@@ -149,6 +155,9 @@ class Settings(BaseSettings):
     negative_cache_ttl_days: int = Field(default=14, ge=0)
     max_version_candidates: int = Field(default=5, ge=1, le=100)
     max_wayback_candidates: int = Field(default=5, ge=1, le=50)
+    crossref_title_match_threshold: float = Field(default=0.92, gt=0, le=1)
+    crossref_max_results: int = Field(default=5, ge=1, le=20)
+    crossref_year_tolerance: int = Field(default=2, ge=0, le=10)
     domain_rate_limits: dict[str, DomainRateLimit] = Field(default_factory=dict)
     enabled_stages: list[int] = Field(default_factory=lambda: [1, 2, 3, 4, 5, 7])
     provider_order: list[str] = Field(default_factory=lambda: list(DEFAULT_PROVIDER_ORDER))
@@ -196,6 +205,21 @@ class Settings(BaseSettings):
                 "Der Browser-Fallback der Stufe 6 ist noch nicht implementiert."
             )
         return enabled
+
+    @field_validator("institutional_resolver_url")
+    @classmethod
+    def validate_institutional_resolver_url(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        parsed = urlparse(value.strip())
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            raise ValueError("Der OpenURL-Resolver muss eine gültige HTTPS-Adresse sein.")
+        return value.strip()
 
     def build_user_agent(self) -> str:
         return f"{self.user_agent_app} (mailto:{self.contact_email})"

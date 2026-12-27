@@ -17,6 +17,7 @@ from fulltext_retriever.config import (
     write_settings_profile,
 )
 from fulltext_retriever.exceptions import ConfigurationError, InputParseError
+from fulltext_retriever.export.openurl import build_institutional_resolver_url
 from fulltext_retriever.export.report_writer import (
     csv_report_content,
     follow_up_csv_content,
@@ -184,6 +185,15 @@ def _render_settings_panel(settings: Settings) -> None:
                     value=settings.user_agent_app,
                     key=f"settings_{generation}_user_agent_app",
                 )
+            institutional_resolver_url = st.text_input(
+                "OpenURL-Basisadresse Ihrer Hochschulbibliothek",
+                value=settings.institutional_resolver_url or "",
+                key=f"settings_{generation}_institutional_resolver_url",
+                help=(
+                    "Optionaler HTTPS-Linkresolver. Er öffnet den Datensatz bei Ihrer Bibliothek; "
+                    "die Anwendung meldet sich dort nicht an und lädt keine geschützten Inhalte."
+                ),
+            )
             log_levels = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
             current_log_level = settings.log_level if settings.log_level in log_levels else "INFO"
             log_level = st.selectbox(
@@ -283,7 +293,7 @@ def _render_settings_panel(settings: Settings) -> None:
             timeout = st.number_input(
                 "HTTP-Timeout in Sekunden",
                 value=settings.request_timeout_s,
-                min_value=0.0,
+                min_value=0.01,
                 step=1.0,
                 key=f"settings_{generation}_request_timeout_s",
             )
@@ -346,6 +356,30 @@ def _render_settings_panel(settings: Settings) -> None:
                 step=1,
                 key=f"settings_{generation}_max_wayback_candidates",
             )
+            crossref_title_match_threshold = st.number_input(
+                "Mindestähnlichkeit für den Crossref-Titelabgleich",
+                value=settings.crossref_title_match_threshold,
+                min_value=0.0,
+                max_value=1.0,
+                step=0.01,
+                key=f"settings_{generation}_crossref_title_match_threshold",
+            )
+            crossref_max_results = st.number_input(
+                "Maximale Crossref-Titelkandidaten",
+                value=settings.crossref_max_results,
+                min_value=1,
+                max_value=20,
+                step=1,
+                key=f"settings_{generation}_crossref_max_results",
+            )
+            crossref_year_tolerance = st.number_input(
+                "Jahresabweichung beim Crossref-Abgleich",
+                value=settings.crossref_year_tolerance,
+                min_value=0,
+                max_value=10,
+                step=1,
+                key=f"settings_{generation}_crossref_year_tolerance",
+            )
             snapshot_path = st.text_input(
                 "Lokaler Unpaywall-Snapshot",
                 value=str(settings.unpaywall_snapshot_path or ""),
@@ -404,6 +438,7 @@ def _render_settings_panel(settings: Settings) -> None:
             overrides: dict[str, object] = {
                 "contact_email": contact_email,
                 "user_agent_app": user_agent_app,
+                "institutional_resolver_url": institutional_resolver_url.strip() or None,
                 "log_level": log_level,
                 "enabled_stages": enabled_stages,
                 "provider_order": provider_order,
@@ -418,6 +453,9 @@ def _render_settings_panel(settings: Settings) -> None:
                 "max_concurrency": max_concurrency,
                 "max_version_candidates": max_version_candidates,
                 "max_wayback_candidates": max_wayback_candidates,
+                "crossref_title_match_threshold": crossref_title_match_threshold,
+                "crossref_max_results": crossref_max_results,
+                "crossref_year_tolerance": crossref_year_tolerance,
                 "unpaywall_snapshot_path": (Path(snapshot_path) if snapshot_path.strip() else None),
                 "open_research_europe_oai_endpoint": oai_endpoint.strip() or None,
                 "wayback_allowed_domains": [
@@ -739,6 +777,10 @@ def render_selected_run() -> None:
                     {
                         "DOI": item.record.doi or "Keine DOI",
                         "Titel": item.record.title or "",
+                        "Hochschulresolver": build_institutional_resolver_url(
+                            item.record,
+                            settings.institutional_resolver_url,
+                        ),
                         "Status": item_status,
                         "Anbieter": "",
                         "Datei": "",
@@ -750,6 +792,10 @@ def render_selected_run() -> None:
                 {
                     "DOI": result.record.doi or "Keine DOI",
                     "Titel": result.record.title or "",
+                    "Hochschulresolver": build_institutional_resolver_url(
+                        result.record,
+                        settings.institutional_resolver_url,
+                    ),
                     "Status": _RESULT_STATUS_LABELS[result.status],
                     "Anbieter": result.winning_provider or "",
                     "Datei": str(result.saved_path) if result.saved_path else "",
@@ -790,6 +836,12 @@ def render_selected_run() -> None:
                 filtered_rows,
                 hide_index=True,
                 alt="Gefilterte Retrieval-Ergebnisse mit DOI, Status, Anbieter und Dateipfad",
+                column_config={
+                    "Hochschulresolver": st.column_config.LinkColumn(
+                        "Hochschulresolver",
+                        display_text="Resolver öffnen",
+                    )
+                },
             )
         else:
             st.info("Keine Einträge entsprechen den ausgewählten Filtern.")

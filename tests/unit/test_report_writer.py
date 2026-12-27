@@ -69,3 +69,27 @@ def test_follow_up_csv_contains_only_unresolved_records(tmp_path: Path) -> None:
     assert rows[0]["authors"] == "Ada Author; Grace Author"
     assert "manuell anfragen" in rows[0]["next_action"]
     assert write_follow_up_list([found, missing], tmp_path / "follow_up.csv").is_file()
+
+
+def test_follow_up_for_record_without_doi_requests_metadata_completion() -> None:
+    missing_doi = RetrievalResult(
+        record=ReferenceRecord(
+            source_file="refs.ris",
+            title="A study without DOI",
+        ),
+        status=RetrievalStatus.NOT_FOUND,
+        attempts=[
+            AttemptLog(
+                stage=1,
+                provider="input_validation",
+                outcome="skipped",
+                detail="Kein DOI; nicht erneut abgefragt.",
+            )
+        ],
+    )
+
+    row = next(csv.DictReader(io.StringIO(follow_up_csv_content([missing_doi]))))
+
+    assert row["doi"] == ""
+    assert row["reason"] == "Kein DOI; nicht erneut abgefragt."
+    assert "DOI" in row["next_action"]

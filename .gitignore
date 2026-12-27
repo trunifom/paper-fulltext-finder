@@ -41,6 +41,8 @@ data/staging_zotero/*
 !data/staging_zotero/.gitkeep
 data/reports/*
 !data/reports/.gitkeep
+data/outputs/*
+!data/outputs/.gitkeep
 logs/*
 !logs/.gitkeep
 

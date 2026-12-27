@@ -94,15 +94,23 @@ def _follow_up_row(result: RetrievalResult) -> dict[str, str | None]:
         (
             attempt.detail
             for attempt in result.attempts
-            if attempt.outcome in {"error", "failed_validation"} and attempt.detail is not None
+            if attempt.outcome in {"error", "failed_validation", "skipped"}
+            and attempt.detail is not None
         ),
-        None,
+        (
+            "Kein DOI vorhanden; der Eintrag wurde nicht erneut abgefragt."
+            if not result.record.doi
+            else None
+        ),
     )
-    next_action = {
-        RetrievalStatus.NOT_FOUND: "Im Open Access Button prüfen oder manuell anfragen.",
-        RetrievalStatus.FAILED_VALIDATION: "Quarantäne-Datei manuell prüfen.",
-        RetrievalStatus.ERROR: "Provider-Fehler prüfen und später erneut versuchen.",
-    }[result.status]
+    if not result.record.doi:
+        next_action = "DOI anhand Titel und Autor:innen ergänzen und danach erneut suchen."
+    else:
+        next_action = {
+            RetrievalStatus.NOT_FOUND: "Im Open Access Button prüfen oder manuell anfragen.",
+            RetrievalStatus.FAILED_VALIDATION: "Quarantäne-Datei manuell prüfen.",
+            RetrievalStatus.ERROR: "Provider-Fehler prüfen und später erneut versuchen.",
+        }[result.status]
     return {
         "doi": result.record.doi,
         "title": result.record.title,

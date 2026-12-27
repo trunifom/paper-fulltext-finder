@@ -1,0 +1,34 @@
+name: Verbesserung vorschlagen
+description: Eine Erweiterung oder Verbesserung der Anwendung vorschlagen
+title: "[Vorschlag]: "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Welches Problem soll geloest werden?
+      description: Beschreibe den Anwendungsfall und den bisherigen Workaround.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Vorgeschlagene Loesung
+      description: Was sollte die Anwendung aus deiner Sicht tun?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternativen
+      description: Welche anderen Loesungen oder Auswirkungen hast du erwogen?
+    validations:
+      required: false
+  - type: checkboxes
+    id: compliance
+    attributes:
+      label: Compliance und Datenschutz
+      options:
+        - label: Der Vorschlag umgeht keine Paywall und verwendet keine Schattenbibliotheken.
+          required: true
+        - label: Der Vorschlag benoetigt kein ungebremstes Crawling und kein Harvesting personenbezogener Daten.
+          required: true

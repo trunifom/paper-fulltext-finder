@@ -1,10 +1,12 @@
 # fulltext-retriever
 
+[![Qualität und Tests](https://github.com/trunifom/paper-fulltext-finder/actions/workflows/ci.yml/badge.svg)](https://github.com/trunifom/paper-fulltext-finder/actions/workflows/ci.yml)
+
 Python-basierte, mehrstufige Volltext-Retrieval-Pipeline als robusteres Gegenstueck
 zu Zoteros integriertem "Volltexte suchen". Akzeptiert DOI-CSV-, RIS- und BibTeX-Dateien,
 eskaliert deterministisch ueber offene APIs, Preprint-Matching, legale Verlags-TDM-APIs,
-FAIR Signposting sowie (optional) ein persistentes Browser-Profil und validiert jede
-Datei vor dem Import nach Zotero (z. B. via `zotero-attanger`).
+FAIR Signposting und Archiv-Fallback und validiert jede Datei vor dem Import nach Zotero
+(z. B. via `zotero-attanger`).
 
 ## Schnellstart (Windows / Git Bash)
 
@@ -13,7 +15,7 @@ Datei vor dem Import nach Zotero (z. B. via `zotero-attanger`).
 py -3.11 -m venv .venv
 source .venv/Scripts/activate
 python -m pip install --upgrade pip
-python -m pip install -e ".[dev]"
+python -m pip install -e ".[dev,gui]"
 
 # 2. Konfiguration anlegen
 cp .env.example .env
@@ -21,8 +23,10 @@ cp config/settings.example.toml config/settings.toml
 cp config/rate_limits.example.toml config/rate_limits.toml
 # CONTACT_EMAIL in .env vor echten Unpaywall-Abfragen eintragen
 
-# 3. Umgebung pruefen und Tests laufen lassen
+# 3. Umgebung, Stil, Typen und Tests pruefen
 bash scripts/check_env.sh
+ruff check .
+mypy src
 pytest
 
 # 4. Beispiel-Eingabe inspizieren (Dry-Run)
@@ -85,3 +89,4 @@ Zotero-Eintraegen zugeordnet werden.
 
 - `docs/ARCHITECTURE.md` — 7-stufige Retrieval-Kaskade und Moduluebersicht
 - `docs/COMPLIANCE_NOTES.md` — Rechtliche und lizenzvertragliche Leitplanken (CH/DACH)
+- `CONTRIBUTING.md` — Entwicklungsumgebung, Qualitaetspruefungen und Pull Requests

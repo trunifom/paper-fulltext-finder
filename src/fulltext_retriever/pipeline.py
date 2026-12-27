@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import shutil
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -33,6 +34,7 @@ from fulltext_retriever.models import (
 )
 from fulltext_retriever.providers.base import ProviderBatchResult
 from fulltext_retriever.providers.registry import build_default_providers
+from fulltext_retriever.run_outputs import prepare_run_output_dirs, settings_for_run
 from fulltext_retriever.validation.pdf_validator import validate_pdf_file
 from fulltext_retriever.validation.xml_validator import validate_xml_file
 
@@ -88,9 +90,46 @@ async def process_records(
                 and cached.saved_path is not None
                 and cached.saved_path.is_file()
             ):
+                content_kind = "pdf" if cached.status == RetrievalStatus.FOUND_PDF else "xml"
+                target_dir = settings.pdf_dir if content_kind == "pdf" else settings.xml_dir
+                target_path = target_dir / (
+                    f"{hashlib.sha256(cache_key.encode()).hexdigest()}.{content_kind}"
+                )
+                cached_path = cached.saved_path
+                if cached_path.resolve().parent != target_dir.resolve():
+                    copy_path = target_path.with_name(
+                        f".{target_path.name}.{uuid4().hex}.part"
+                    )
+                    try:
+                        target_dir.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(cached_path, copy_path)
+                        copy_path.replace(target_path)
+                    except OSError as exc:
+                        result.status = RetrievalStatus.ERROR
+                        result.attempts.append(
+                            AttemptLog(
+                                stage=1,
+                                provider="sqlite_cache",
+                                outcome="error",
+                                detail=(
+                                    "Validierte Cache-Datei konnte nicht in den Laufordner "
+                                    f"kopiert werden ({type(exc).__name__})."
+                                ),
+                            )
+                        )
+                        logger.warning(
+                            "Cache-Datei fuer DOI %s konnte nicht in den Laufordner kopiert "
+                            "(%s).",
+                            rec.doi,
+                            type(exc).__name__,
+                        )
+                        continue
+                    finally:
+                        copy_path.unlink(missing_ok=True)
+                    cached_path = target_path
                 result.status = cached.status
                 result.winning_provider = cached.provider
-                result.saved_path = cached.saved_path
+                result.saved_path = cached_path
                 result.attempts.append(
                     AttemptLog(
                         stage=1,
@@ -304,6 +343,12 @@ async def process_persisted_run(run_id: str, settings: Settings) -> None:
     """Process a stored run, honoring pause and cancel requests between records."""
     store = RetrievalRunStore(settings.cache_db)
     await store.init()
+    summary = await store.get_run(run_id)
+    if summary is None:
+        raise KeyError(f"Unbekannter Lauf: {run_id}")
+    settings = settings_for_run(settings, summary)
+    if summary.output_dir is not None:
+        prepare_run_output_dirs(settings)
     if not await store.start_run(run_id):
         return
     dry_run = await store.get_dry_run(run_id)

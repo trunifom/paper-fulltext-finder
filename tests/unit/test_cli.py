@@ -17,6 +17,7 @@ runner = CliRunner()
 def _settings(tmp_path: Path) -> Settings:
     return Settings(
         cache_db=tmp_path / "cache.sqlite",
+        output_dir=tmp_path / "outputs",
         pdf_dir=tmp_path / "pdf",
         xml_dir=tmp_path / "xml",
         quarantine_dir=tmp_path / "quarantine",
@@ -64,8 +65,10 @@ def test_cli_run_persists_progress_and_writes_reports(
     assert summary is not None
     assert summary.status == RetrievalRunStatus.COMPLETED
     assert summary.completed_records == 1
-    assert (settings.reports_dir / f"{run_id}_report.json").is_file()
-    assert (settings.reports_dir / "latest_report.csv").is_file()
+    assert summary.output_dir is not None
+    assert (summary.output_dir / "reports" / f"{run_id}_report.json").is_file()
+    assert (summary.output_dir / "reports" / f"{run_id}_report.csv").is_file()
+    assert str(summary.output_dir) in result.output
 
     listed = runner.invoke(app, ["runs"])
     assert listed.exit_code == 0
@@ -97,6 +100,7 @@ def test_cli_resume_recovers_a_failed_run(
     assert summary is not None
     assert summary.status == RetrievalRunStatus.COMPLETED
     assert summary.completed_records == 1
+    assert summary.output_dir is None
     assert (settings.reports_dir / f"{run_id}_report.json").is_file()
 
 

@@ -40,6 +40,7 @@ _PROFILE_SECTION_MAP: dict[str, dict[str, str]] = {
     },
     "paths": {
         "cache_db": "cache_db",
+        "output_dir": "output_dir",
         "pdf_dir": "pdf_dir",
         "xml_dir": "xml_dir",
         "quarantine_dir": "quarantine_dir",
@@ -129,6 +130,7 @@ class Settings(BaseSettings):
     # Pfade & Laufzeit
     log_level: str = "INFO"
     cache_db: Path = Field(default=Path("data/cache/retrieval_cache.sqlite"))
+    output_dir: Path = Field(default=Path("data/outputs"))
     pdf_dir: Path = Field(default=Path("data/downloads/pdf"))
     xml_dir: Path = Field(default=Path("data/downloads/xml"))
     quarantine_dir: Path = Field(default=Path("data/downloads/quarantine"))

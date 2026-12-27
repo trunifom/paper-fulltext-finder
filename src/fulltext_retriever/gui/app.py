@@ -38,6 +38,7 @@ from fulltext_retriever.providers.catalog import (
     DEFAULT_PROVIDER_ORDER,
     PROVIDER_LABELS,
 )
+from fulltext_retriever.run_outputs import settings_for_run
 
 logger = logging.getLogger(__name__)
 
@@ -237,6 +238,7 @@ def _render_settings_panel(settings: Settings) -> None:
             st.subheader("Speicherorte")
             path_fields = {
                 "cache_db": ("SQLite-Cache", settings.cache_db),
+                "output_dir": ("Ausgabe-Stammordner für neue Läufe", settings.output_dir),
                 "pdf_dir": ("PDF-Ordner", settings.pdf_dir),
                 "xml_dir": ("XML-Ordner", settings.xml_dir),
                 "quarantine_dir": ("Quarantäne-Ordner", settings.quarantine_dir),
@@ -513,7 +515,18 @@ if uploaded_files:
             key="run_retrieval",
         ):
             try:
-                run_id = asyncio.run(run_store.create_run(records, dry_run=dry_run))
+                input_names = sorted({record.source_file for record in records})
+                input_name = input_names[0]
+                if len(input_names) > 1:
+                    input_name = f"{input_name}_plus_{len(input_names) - 1}_dateien"
+                run_id = asyncio.run(
+                    run_store.create_run(
+                        records,
+                        dry_run=dry_run,
+                        output_root=settings.output_dir,
+                        input_name=input_name,
+                    )
+                )
                 st.session_state["active_run_id"] = run_id
                 st.session_state["selected_run_id"] = run_id
                 if not run_manager.start(run_id, settings):
@@ -546,6 +559,7 @@ if recent_runs:
             f"{_STATUS_LABELS[run.status]} · "
             f"{'Probelauf' if run.dry_run else 'Echtlauf'} · "
             f"{run.completed_records}/{run.total_records} "
+            f"· {run.input_name or 'Eingabe unbekannt'} "
             f"· {run.created_at.astimezone().strftime('%d.%m.%Y %H:%M')}"
         )
         for run in recent_runs
@@ -599,7 +613,8 @@ def render_selected_run() -> None:
         if summary is None:
             st.error("Der ausgewählte Lauf ist in der Laufdatenbank nicht vorhanden.")
             return
-        results = asyncio.run(run_store.get_results(run_id))
+        items = asyncio.run(run_store.get_items(run_id))
+        results = [item.result for item in items if item.result is not None]
     except (OSError, aiosqlite.Error, KeyError, ValueError) as exc:
         logger.error("Lauf %s konnte nicht geladen werden (%s).", run_id, type(exc).__name__)
         st.error(
@@ -609,6 +624,12 @@ def render_selected_run() -> None:
         return
 
     st.subheader("Laufsteuerung und Ergebnisse")
+    if summary.input_name:
+        st.caption(f"Eingabedatei: {summary.input_name}")
+    if summary.output_dir:
+        st.caption(f"Ausgabeordner: {summary.output_dir}")
+    else:
+        st.info("Für diesen älteren Lauf ist noch kein eigener Ausgabeordner hinterlegt.")
     st.caption(f"Status: {_STATUS_LABELS[summary.status]}")
     progress = summary.completed_records / summary.total_records if summary.total_records else 1.0
     st.progress(
@@ -702,26 +723,49 @@ def render_selected_run() -> None:
 
     if summary.status == RetrievalRunStatus.COMPLETED:
         if st.session_state.get("reported_run_id") != run_id:
-            _save_completed_reports(run_id, results, settings.reports_dir)
+            run_settings = settings_for_run(settings, summary)
+            _save_completed_reports(run_id, results, run_settings.reports_dir)
         else:
             st.success("Der Lauf ist abgeschlossen.")
 
     if results:
         st.subheader("Ergebnisse")
-        result_rows: list[dict[str, Any]] = [
-            {
-                "DOI": result.record.doi or "Keine DOI",
-                "Titel": result.record.title or "",
-                "Status": _RESULT_STATUS_LABELS[result.status],
-                "Anbieter": result.winning_provider or "",
-                "Datei": str(result.saved_path) if result.saved_path else "",
-            }
-            for result in results
-        ]
+        result_rows: list[dict[str, Any]] = []
+        for item in items:
+            result = item.result
+            if result is None:
+                item_status = "In Bearbeitung" if item.status.value == "running" else "Ausstehend"
+                result_rows.append(
+                    {
+                        "DOI": item.record.doi or "Keine DOI",
+                        "Titel": item.record.title or "",
+                        "Status": item_status,
+                        "Anbieter": "",
+                        "Datei": "",
+                        "Datei vorhanden": "—",
+                    }
+                )
+                continue
+            result_rows.append(
+                {
+                    "DOI": result.record.doi or "Keine DOI",
+                    "Titel": result.record.title or "",
+                    "Status": _RESULT_STATUS_LABELS[result.status],
+                    "Anbieter": result.winning_provider or "",
+                    "Datei": str(result.saved_path) if result.saved_path else "",
+                    "Datei vorhanden": (
+                        "Ja"
+                        if result.saved_path is not None and result.saved_path.is_file()
+                        else "Nein"
+                        if result.saved_path is not None
+                        else "—"
+                    ),
+                }
+            )
         selected_statuses = st.multiselect(
             "Nach Status filtern",
-            options=list(_RESULT_STATUS_LABELS.values()),
-            default=list(_RESULT_STATUS_LABELS.values()),
+            options=[*_RESULT_STATUS_LABELS.values(), "In Bearbeitung", "Ausstehend"],
+            default=[*_RESULT_STATUS_LABELS.values(), "In Bearbeitung", "Ausstehend"],
             key=f"result_status_filter_{run_id}",
         )
         search_term = st.text_input(
@@ -750,18 +794,31 @@ def render_selected_run() -> None:
         else:
             st.info("Keine Einträge entsprechen den ausgewählten Filtern.")
 
-        count_columns = st.columns(4)
-        pending_count = sum(result.status == RetrievalStatus.PENDING for result in results)
+        count_columns = st.columns(5)
+        pending_count = sum(
+            item.result is None or item.result.status == RetrievalStatus.PENDING for item in items
+        )
         found_count = sum(result.status == RetrievalStatus.FOUND_PDF for result in results)
+        found_xml_count = sum(result.status == RetrievalStatus.FOUND_XML for result in results)
         not_found_count = sum(result.status == RetrievalStatus.NOT_FOUND for result in results)
         error_count = sum(
             result.status in {RetrievalStatus.ERROR, RetrievalStatus.FAILED_VALIDATION}
             for result in results
         )
-        count_columns[0].metric("Gefunden", found_count)
-        count_columns[1].metric("Nicht gefunden", not_found_count)
-        count_columns[2].metric("Fehler", error_count)
-        count_columns[3].metric("Ausstehend", pending_count)
+        missing_file_count = sum(
+            result.saved_path is not None and not result.saved_path.is_file()
+            for result in results
+        )
+        count_columns[0].metric("PDF", found_count)
+        count_columns[1].metric("XML", found_xml_count)
+        count_columns[2].metric("Nicht gefunden", not_found_count)
+        count_columns[3].metric("Fehler", error_count)
+        count_columns[4].metric("Offen", pending_count)
+        if missing_file_count:
+            st.warning(
+                f"{missing_file_count} als Treffer gespeicherte Datei(en) fehlen am angegebenen "
+                "Speicherort."
+            )
 
         attempts_panel = st.expander(
             "Versuche und Fehlergründe",

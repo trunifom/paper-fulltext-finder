@@ -120,6 +120,49 @@ async def test_process_records_downloads_and_caches_valid_pdf(tmp_path: Path) ->
     assert download.call_count == 1
 
 
+async def test_cache_hit_copies_file_into_the_current_run_directory(tmp_path: Path) -> None:
+    doi = "10.1000/run-specific-cache"
+    pdf_bytes = _make_pdf(tmp_path / "source.pdf")
+    first_settings = _settings(
+        tmp_path,
+        pdf_dir=tmp_path / "first" / "pdf",
+        staging_zotero_dir=tmp_path / "first" / "staging",
+    )
+    second_settings = _settings(
+        tmp_path,
+        pdf_dir=tmp_path / "second" / "pdf",
+        staging_zotero_dir=tmp_path / "second" / "staging",
+    )
+
+    with respx.mock as router:
+        _mock_empty_stage3(router)
+        unpaywall = router.get(_unpaywall_url(doi)).mock(
+            return_value=httpx.Response(
+                200,
+                json={"best_oa_location": {"url_for_pdf": "https://files.example.org/cached.pdf"}},
+            )
+        )
+        download = router.get("https://files.example.org/cached.pdf").mock(
+            return_value=httpx.Response(
+                200,
+                content=pdf_bytes,
+                headers={"Content-Type": "application/pdf"},
+            )
+        )
+        await process_records([_record(doi)], first_settings)
+        second = await process_records([_record(doi)], second_settings)
+
+    assert unpaywall.call_count == 1
+    assert download.call_count == 1
+    assert second[0].status == RetrievalStatus.FOUND_PDF
+    assert second[0].attempts[0].outcome == "cache_hit"
+    saved_path = second[0].saved_path
+    assert saved_path is not None
+    assert saved_path.parent == second_settings.pdf_dir
+    assert saved_path.is_file()
+    assert saved_path.read_bytes() == pdf_bytes
+
+
 async def test_process_records_quarantines_false_pdf_response(tmp_path: Path) -> None:
     doi = "10.1000/html"
     html = b"<!DOCTYPE html><html><body>Access denied</body></html>" + b" " * 3000

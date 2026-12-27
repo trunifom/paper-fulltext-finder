@@ -1,3 +1,4 @@
+import asyncio
 import time
 from pathlib import Path
 
@@ -6,6 +7,7 @@ import pytest
 import respx
 from streamlit.testing.v1 import AppTest
 
+from fulltext_retriever.cache.run_store import RetrievalRunStore
 from fulltext_retriever.config import Settings, write_settings_profile
 from fulltext_retriever.exceptions import InputParseError
 from fulltext_retriever.gui.service import parse_uploaded_references
@@ -37,6 +39,7 @@ def test_streamlit_app_runs_dry_run_and_exports(
     monkeypatch.setenv("QUARANTINE_DIR", str(tmp_path / "quarantine"))
     monkeypatch.setenv("STAGING_ZOTERO_DIR", str(tmp_path / "staging"))
     monkeypatch.setenv("REPORTS_DIR", str(tmp_path / "reports"))
+    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path / "outputs"))
     app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
     assert not app.exception
 
@@ -48,8 +51,9 @@ def test_streamlit_app_runs_dry_run_and_exports(
 
     app.button(key="run_retrieval").click().run(timeout=30)
 
+    run_id = app.session_state["active_run_id"]
     deadline = time.monotonic() + 5
-    while not (tmp_path / "reports" / "latest_report.json").is_file():
+    while not list((tmp_path / "outputs").glob(f"*/reports/{run_id}_report.json")):
         if time.monotonic() >= deadline:
             pytest.fail("Der Probelauf hat innerhalb von fünf Sekunden keinen Bericht erstellt.")
         time.sleep(0.05)
@@ -57,17 +61,19 @@ def test_streamlit_app_runs_dry_run_and_exports(
 
     assert not app.exception
     assert app.success
-    assert app.metric[3].label == "Ausstehend"
-    assert app.metric[3].value == "1"
-    run_id = app.session_state["active_run_id"]
+    assert app.metric[4].label == "Offen"
+    assert app.metric[4].value == "1"
+    summary = asyncio.run(RetrievalRunStore(tmp_path / "cache.sqlite").get_run(run_id))
+    assert summary is not None
+    assert summary.output_dir is not None
     app.multiselect(key=f"result_status_filter_{run_id}").set_value(["Ausstehend"]).run(
         timeout=30
     )
     assert not app.exception
+    assert (summary.output_dir / "reports" / f"{run_id}_report.json").is_file()
+    assert (summary.output_dir / "reports" / f"{run_id}_report.csv").is_file()
+    assert (summary.output_dir / "reports" / f"{run_id}_follow_up.csv").is_file()
     assert app.dataframe[-1].value["Status"].tolist() == ["Ausstehend"]
-    assert (tmp_path / "reports" / "latest_report.json").is_file()
-    assert (tmp_path / "reports" / "latest_report.csv").is_file()
-    assert (tmp_path / "reports" / "latest_follow_up.csv").is_file()
 
 
 def test_settings_panel_saves_profile_without_secrets(

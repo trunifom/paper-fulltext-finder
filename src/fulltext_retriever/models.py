@@ -105,6 +105,8 @@ class RetrievalRunSummary(BaseModel):
     created_at: datetime
     updated_at: datetime
     error: str | None = None
+    input_name: str | None = None
+    output_dir: Path | None = None
 
     @property
     def remaining_records(self) -> int:

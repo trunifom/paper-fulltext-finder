@@ -64,9 +64,15 @@ Beim Öffnen werden keine Provider kontaktiert. Ein Verbindungstest startet erst
 nach ausdrücklichem Klick eine einzelne, rate-limit-geregelte Anfrage und lädt
 keine Volltexte herunter.
 
-Berichte werden als `latest_report.json`, `latest_report.csv` und
-`latest_follow_up.csv` im konfigurierten Berichtsordner abgelegt. Validierte PDFs
-werden bei aktivierter Zotero-Übergabe zusätzlich nach `data/staging_zotero/` kopiert.
+Jeder Lauf erhält unter `data/outputs/` einen eigenen Ordner mit Zeitstempel,
+bereinigtem Eingabedateinamen und eindeutiger Lauf-ID, zum Beispiel
+`2026-12-27_12-38_stressfragebogen-ris_a1b2c3d4/`. Darin liegen die Unterordner
+`pdf/`, `xml/`, `quarantine/`, `zotero_staging/`, `reports/` und `logs/`.
+Die JSON-, CSV- und Nacharbeitsberichte bleiben dadurch eindeutig einem Lauf
+zugeordnet. Die SQLite-Datenbank und der Lookup-Cache bleiben laufübergreifend
+gemeinsam nutzbar. In der GUI zeigt die Laufübersicht jeden Eingabedatensatz
+einschliesslich offener Einträge, Ergebnisstatus und Verfügbarkeit gespeicherter
+Dateien.
 
 CLI-Läufe werden dauerhaft in derselben SQLite-Datenbank wie der Lookup-Cache
 gespeichert. `run` gibt eine Lauf-ID aus; mit `runs` und `status <Lauf-ID>` lassen
@@ -81,9 +87,10 @@ Nach erfolgreicher Installation empfiehlt sich ein Lockfile (`uv lock` oder `pip
 
 ## Zotero-Uebergabe
 
-Validierte PDFs landen optional in `data/staging_zotero/` und koennen mit dem Plugin
-`zotero-attanger` per `Ctrl+M` (*Match Attachment*) deterministisch den passenden
-Zotero-Eintraegen zugeordnet werden.
+Validierte PDFs landen optional im jeweiligen Laufordner unter
+`zotero_staging/` und koennen mit dem Plugin `zotero-attanger` per `Ctrl+M`
+(*Match Attachment*) deterministisch den passenden Zotero-Eintraegen zugeordnet
+werden.
 
 ## Weitere Dokumentation
 

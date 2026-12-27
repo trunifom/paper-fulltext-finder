@@ -1,3 +1,4 @@
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -50,6 +51,67 @@ async def test_run_store_persists_progress_and_results(tmp_path: Path) -> None:
     assert [result.status for result in await store.get_results(run_id)] == [
         RetrievalStatus.NOT_FOUND
     ]
+    items = await store.get_items(run_id)
+    assert [item.status for item in items] == [
+        RetrievalRunItemStatus.COMPLETED,
+        RetrievalRunItemStatus.PENDING,
+    ]
+    assert items[0].result is not None
+    assert items[0].result.status == RetrievalStatus.NOT_FOUND
+
+
+@pytest.mark.asyncio
+async def test_run_store_persists_run_output_metadata(tmp_path: Path) -> None:
+    store = RetrievalRunStore(tmp_path / "runs.sqlite")
+    await store.init()
+    run_id = await store.create_run(
+        [_record(1)],
+        output_root=tmp_path / "outputs",
+        input_name="Stressfragebogen.ris",
+    )
+
+    summary = await store.get_run(run_id)
+
+    assert summary is not None
+    assert summary.input_name == "Stressfragebogen.ris"
+    assert summary.output_dir is not None
+    assert summary.output_dir.parent == tmp_path / "outputs"
+    assert "Stressfragebogen" in summary.output_dir.name
+    assert run_id[:8] in summary.output_dir.name
+
+
+@pytest.mark.asyncio
+async def test_run_store_migrates_existing_run_database(tmp_path: Path) -> None:
+    database_path = tmp_path / "legacy.sqlite"
+    with sqlite3.connect(database_path) as db:
+        db.execute(
+            """
+            CREATE TABLE retrieval_runs (
+                run_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                total_records INTEGER NOT NULL,
+                dry_run INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                error TEXT
+            )
+            """
+        )
+
+    store = RetrievalRunStore(database_path)
+    await store.init()
+    run_id = await store.create_run(
+        [_record(1)],
+        output_root=tmp_path / "outputs",
+        input_name="legacy.ris",
+    )
+
+    summary = await store.get_run(run_id)
+
+    assert summary is not None
+    assert summary.input_name == "legacy.ris"
+    assert summary.output_dir is not None
+    assert summary.output_dir.parent == tmp_path / "outputs"
 
 
 @pytest.mark.asyncio

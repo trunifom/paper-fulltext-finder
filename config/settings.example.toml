@@ -20,6 +20,7 @@ ieee_api_key = ""
 [paths]
 input_dir = "data/input"
 cache_db = "data/cache/retrieval_cache.sqlite"
+output_dir = "data/outputs"
 pdf_dir = "data/downloads/pdf"
 xml_dir = "data/downloads/xml"
 quarantine_dir = "data/downloads/quarantine"

@@ -16,6 +16,7 @@ from fulltext_retriever.models import (
     RetrievalRunStatus,
     RetrievalRunSummary,
 )
+from fulltext_retriever.run_outputs import build_run_output_dir
 
 
 class RetrievalRunStore:
@@ -36,7 +37,9 @@ class RetrievalRunStore:
                     dry_run INTEGER NOT NULL,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
-                    error TEXT
+                    error TEXT,
+                    input_name TEXT,
+                    output_dir TEXT
                 )
                 """
             )
@@ -53,20 +56,52 @@ class RetrievalRunStore:
                 )
                 """
             )
+            async with db.execute("PRAGMA table_info(retrieval_runs)") as cursor:
+                columns = {str(row[1]) for row in await cursor.fetchall()}
+            if "input_name" not in columns:
+                await db.execute("ALTER TABLE retrieval_runs ADD COLUMN input_name TEXT")
+            if "output_dir" not in columns:
+                await db.execute("ALTER TABLE retrieval_runs ADD COLUMN output_dir TEXT")
             await db.commit()
 
-    async def create_run(self, records: list[ReferenceRecord], dry_run: bool = False) -> str:
+    async def create_run(
+        self,
+        records: list[ReferenceRecord],
+        dry_run: bool = False,
+        *,
+        output_root: Path | None = None,
+        input_name: str | None = None,
+    ) -> str:
         run_id = uuid4().hex
         now = _now()
+        created_at = datetime.fromisoformat(now)
+        resolved_input_name = input_name or (
+            Path(records[0].source_file).name if records else None
+        )
+        output_dir = (
+            build_run_output_dir(output_root, resolved_input_name or "eingabe", created_at, run_id)
+            if output_root is not None
+            else None
+        )
         initial_status = RetrievalRunStatus.COMPLETED if not records else RetrievalRunStatus.QUEUED
         async with aiosqlite.connect(self._db_path) as db:
             await db.execute(
                 """
                 INSERT INTO retrieval_runs (
-                    run_id, status, total_records, dry_run, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                    run_id, status, total_records, dry_run, created_at, updated_at,
+                    input_name, output_dir
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (run_id, initial_status.value, len(records), int(dry_run), now, now),
+                (
+                    run_id,
+                    initial_status.value,
+                    len(records),
+                    int(dry_run),
+                    now,
+                    now,
+                    resolved_input_name,
+                    str(output_dir) if output_dir is not None else None,
+                ),
             )
             await db.executemany(
                 """
@@ -93,6 +128,7 @@ class RetrievalRunStore:
             async with db.execute(
                 """
                 SELECT run_id, status, total_records, dry_run, created_at, updated_at, error,
+                    input_name, output_dir,
                     (SELECT COUNT(*) FROM retrieval_run_items item
                      WHERE item.run_id = run.run_id AND item.status = ?)
                 FROM retrieval_runs run
@@ -110,6 +146,7 @@ class RetrievalRunStore:
             async with db.execute(
                 """
                 SELECT run_id, status, total_records, dry_run, created_at, updated_at, error,
+                    input_name, output_dir,
                     (SELECT COUNT(*) FROM retrieval_run_items item
                      WHERE item.run_id = run.run_id
                        AND item.status = ?)
@@ -120,6 +157,32 @@ class RetrievalRunStore:
             ) as cursor:
                 row = await cursor.fetchone()
         return _summary_from_row(row) if row is not None else None
+
+    async def get_items(self, run_id: str) -> list[RetrievalRunItem]:
+        """Return every input item, including those not processed yet."""
+        async with (
+            aiosqlite.connect(self._db_path) as db,
+            db.execute(
+                """
+                SELECT position, record_json, status, result_json
+                FROM retrieval_run_items
+                WHERE run_id = ?
+                ORDER BY position
+                """,
+                (run_id,),
+            ) as cursor,
+        ):
+            rows = await cursor.fetchall()
+        return [
+            RetrievalRunItem(
+                run_id=run_id,
+                position=int(row[0]),
+                record=ReferenceRecord.model_validate_json(row[1]),
+                status=RetrievalRunItemStatus(str(row[2])),
+                result=RetrievalResult.model_validate_json(row[3]) if row[3] else None,
+            )
+            for row in rows
+        ]
 
     async def start_run(self, run_id: str) -> bool:
         async with aiosqlite.connect(self._db_path) as db:
@@ -411,5 +474,7 @@ def _summary_from_row(row: aiosqlite.Row) -> RetrievalRunSummary:
         created_at=datetime.fromisoformat(str(row[4])),
         updated_at=datetime.fromisoformat(str(row[5])),
         error=str(row[6]) if row[6] is not None else None,
-        completed_records=int(row[7]),
+        input_name=str(row[7]) if row[7] is not None else None,
+        output_dir=Path(str(row[8])) if row[8] is not None else None,
+        completed_records=int(row[9]),
     )

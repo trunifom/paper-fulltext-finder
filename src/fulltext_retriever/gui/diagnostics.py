@@ -239,6 +239,7 @@ def storage_status(settings: Settings) -> list[StorageStatus]:
     """Inspect configured paths without writing or creating files."""
     paths = (
         ("SQLite-Cache", settings.cache_db, False),
+        ("Ausgabe-Stammordner", settings.output_dir, True),
         ("PDF-Ordner", settings.pdf_dir, True),
         ("XML-Ordner", settings.xml_dir, True),
         ("Quarantäne", settings.quarantine_dir, True),

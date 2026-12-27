@@ -15,6 +15,7 @@ def test_settings_load_toml_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         'contact_email = "profile@example.org"\n'
         "[paths]\n"
         'cache_db = "cache/profile.sqlite"\n'
+        'output_dir = "results"\n'
         "[pipeline]\n"
         "negative_cache_ttl_days = 3\n"
         "enabled_stages = [1, 2]\n"
@@ -29,6 +30,7 @@ def test_settings_load_toml_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
     assert settings.contact_email == "profile@example.org"
     assert settings.cache_db == Path("cache/profile.sqlite")
+    assert settings.output_dir == Path("results")
     assert settings.negative_cache_ttl_days == 3
     assert settings.enabled_stages == [1, 2]
     assert settings.provider_order == ["openalex", "unpaywall"]

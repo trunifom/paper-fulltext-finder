@@ -26,6 +26,7 @@ from fulltext_retriever.models import (
     RetrievalRunSummary,
 )
 from fulltext_retriever.pipeline import process_persisted_run
+from fulltext_retriever.run_outputs import settings_for_run
 
 app = typer.Typer(
     name="fulltext-retriever",
@@ -48,18 +49,22 @@ def run(
 ) -> None:
     """Liest Referenzen ein, speichert einen Lauf und startet die Kaskade."""
     settings = _load_settings()
-    _configure_run_logging(settings)
-    logger = logging.getLogger(__name__)
 
     try:
         records = load_references(input_file)
     except (InputParseError, OSError) as exc:
         _fail(f"Eingabedatei konnte nicht gelesen werden ({type(exc).__name__}): {exc}")
-    logger.info("%d Eintraege aus %s geladen.", len(records), input_file)
 
     store = _open_store(settings)
     try:
-        run_id = asyncio.run(store.create_run(records, dry_run=dry_run))
+        run_id = asyncio.run(
+            store.create_run(
+                records,
+                dry_run=dry_run,
+                output_root=settings.output_dir,
+                input_name=input_file.name,
+            )
+        )
     except (OSError, aiosqlite.Error, TypeError, ValueError) as exc:
         _fail(f"Lauf konnte nicht gespeichert werden ({type(exc).__name__}).")
 
@@ -85,13 +90,14 @@ def list_runs(
     if not summaries:
         typer.echo("Keine gespeicherten Läufe vorhanden.")
         return
-    typer.echo("Lauf-ID\tStatus\tFortschritt\tTyp\tErstellt")
+    typer.echo("Lauf-ID\tStatus\tFortschritt\tTyp\tEingabe\tErstellt")
     for summary in summaries:
         run_type = "Probelauf" if summary.dry_run else "Echtlauf"
         created = summary.created_at.astimezone().strftime("%d.%m.%Y %H:%M")
         typer.echo(
             f"{summary.run_id}\t{_status_label(summary.status)}\t"
-            f"{summary.completed_records}/{summary.total_records}\t{run_type}\t{created}"
+            f"{summary.completed_records}/{summary.total_records}\t{run_type}\t"
+            f"{summary.input_name or '-'}\t{created}"
         )
 
 
@@ -112,6 +118,10 @@ def status(
     typer.echo(f"Offen: {summary.remaining_records}")
     typer.echo(f"Erstellt: {summary.created_at.astimezone().isoformat(timespec='seconds')}")
     typer.echo(f"Aktualisiert: {summary.updated_at.astimezone().isoformat(timespec='seconds')}")
+    if summary.input_name:
+        typer.echo(f"Eingabe: {summary.input_name}")
+    if summary.output_dir:
+        typer.echo(f"Ausgabeordner: {summary.output_dir}")
     if summary.error:
         typer.echo(f"Fehler: {summary.error}")
 
@@ -195,7 +205,11 @@ def resume(
             results = asyncio.run(store.get_results(run_id))
         except (OSError, aiosqlite.Error, ValueError) as exc:
             _fail(f"Teilergebnisse konnten nicht geladen werden ({type(exc).__name__}).")
-        _write_run_reports(run_id, results, settings.reports_dir)
+        _write_run_reports(
+            run_id,
+            results,
+            settings_for_run(settings, summary).reports_dir,
+        )
         typer.echo("Der gespeicherte Abbruch wurde abgeschlossen.")
         return
     if summary.status in {
@@ -210,7 +224,6 @@ def resume(
             _fail(f"Lauf konnte nicht vorbereitet werden ({type(exc).__name__}).")
         if not changed:
             _fail("Der Lauf kann in seinem aktuellen Status nicht vorbereitet werden.")
-    _configure_run_logging(settings)
     _execute_persisted_run(run_id, settings, store)
 
 
@@ -266,8 +279,16 @@ def _execute_persisted_run(
     settings: Settings,
     store: RetrievalRunStore,
 ) -> None:
+    summary = _get_run_summary(store, run_id)
+    run_settings = settings_for_run(settings, summary)
+    _configure_run_logging(run_settings)
+    logging.getLogger(__name__).info(
+        "Lauf %s startet mit %d Einträgen.",
+        run_id,
+        summary.total_records,
+    )
     try:
-        asyncio.run(process_persisted_run(run_id, settings))
+        asyncio.run(process_persisted_run(run_id, run_settings))
     except KeyboardInterrupt:
         _mark_run_failed(store, run_id, "KeyboardInterrupt")
         typer.echo(
@@ -281,16 +302,24 @@ def _execute_persisted_run(
         _fail(f"Lauf {run_id} ist fehlgeschlagen ({type(exc).__name__}).")
 
     try:
-        summary = asyncio.run(store.get_run(run_id))
+        completed_summary = asyncio.run(store.get_run(run_id))
         results = asyncio.run(store.get_results(run_id))
     except (OSError, aiosqlite.Error, KeyError, ValueError) as exc:
         _fail(f"Ergebnisse für Lauf {run_id} konnten nicht geladen werden ({type(exc).__name__}).")
-    if summary is None:
+    if completed_summary is None:
         _fail(f"Lauf {run_id} ist nach der Verarbeitung nicht mehr vorhanden.")
-    _write_run_reports(run_id, results, settings.reports_dir)
-    typer.echo(f"Status: {_status_label(summary.status)}")
-    typer.echo(f"Fortschritt: {summary.completed_records}/{summary.total_records}")
-    typer.echo(f"Berichte: {settings.reports_dir}")
+    run_settings = settings_for_run(settings, completed_summary)
+    _write_run_reports(run_id, results, run_settings.reports_dir)
+    typer.echo(f"Status: {_status_label(completed_summary.status)}")
+    typer.echo(
+        f"Fortschritt: "
+        f"{completed_summary.completed_records}/{completed_summary.total_records}"
+    )
+    typer.echo(
+        f"Ausgabeordner: "
+        f"{completed_summary.output_dir or run_settings.reports_dir.parent}"
+    )
+    typer.echo(f"Berichte: {run_settings.reports_dir}")
 
 
 def _mark_run_failed(store: RetrievalRunStore, run_id: str, error_type: str) -> None:
@@ -313,9 +342,6 @@ def _write_run_reports(
         write_json_report(results, reports_dir / f"{run_id}_report.json")
         write_csv_report(results, reports_dir / f"{run_id}_report.csv")
         write_follow_up_list(results, reports_dir / f"{run_id}_follow_up.csv")
-        write_json_report(results, reports_dir / "latest_report.json")
-        write_csv_report(results, reports_dir / "latest_report.csv")
-        write_follow_up_list(results, reports_dir / "latest_follow_up.csv")
     except OSError as exc:
         _fail(f"Berichte konnten nicht geschrieben werden ({type(exc).__name__}).")
 

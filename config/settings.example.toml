@@ -8,6 +8,8 @@ log_level = "INFO"
 [api_keys]
 openalex_api_key = ""
 core_api_key = ""
+semantic_scholar_api_key = ""
+openaire_access_token = ""
 elsevier_api_key = ""
 elsevier_insttoken = ""
 wiley_tdm_token = ""

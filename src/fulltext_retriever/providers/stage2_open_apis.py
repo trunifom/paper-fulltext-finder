@@ -6,8 +6,14 @@ import re
 import xml.etree.ElementTree as ElementTree
 from urllib.parse import quote, urlencode, urljoin, urlparse
 
+import httpx
+
 from fulltext_retriever.config import Settings
-from fulltext_retriever.exceptions import ProviderNotConfiguredError
+from fulltext_retriever.exceptions import (
+    ProviderAuthenticationError,
+    ProviderNotConfiguredError,
+    ProviderUnavailableError,
+)
 from fulltext_retriever.http.client import PoliteHttpClient
 from fulltext_retriever.models import ReferenceRecord, RetrievalCandidate
 from fulltext_retriever.providers.base import BaseProvider
@@ -79,7 +85,7 @@ class OpenAlexProvider(BaseProvider):
         response = await client.get(url, params=params)
         if response.status_code == 404:
             return []
-        response.raise_for_status()
+        raise_for_openalex_status(response)
 
         work = response.json()
         locations = [work.get("best_oa_location"), *(work.get("locations") or [])]
@@ -102,6 +108,27 @@ class OpenAlexProvider(BaseProvider):
                 )
             )
         return candidates
+
+
+def raise_for_openalex_status(response: httpx.Response) -> None:
+    """Translate known OpenAlex key and usage-lookup failures into actionable errors."""
+    if response.status_code in {403, 503}:
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = {}
+        error_code = payload.get("error") if isinstance(payload, dict) else None
+        if error_code == "key_not_activated" and response.status_code == 403:
+            raise ProviderAuthenticationError(
+                "Der OpenAlex-API-Schlüssel ist noch nicht aktiviert. "
+                "Bitte den Aktivierungslink aus der OpenAlex-E-Mail bestätigen."
+            )
+        if error_code == "usage_lookup_failed" and response.status_code == 503:
+            raise ProviderUnavailableError(
+                "OpenAlex kann die Schlüssel-Nutzung derzeit nicht prüfen. "
+                "Bitte nach einer kurzen Wartezeit erneut versuchen."
+            )
+    response.raise_for_status()
 
 
 class CoreV3Provider(BaseProvider):

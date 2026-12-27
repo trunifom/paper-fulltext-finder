@@ -12,9 +12,11 @@ from fulltext_retriever.exceptions import RateLimitError
 from fulltext_retriever.http.client import PoliteHttpClient
 from fulltext_retriever.ingest.normalizer import normalize_doi
 from fulltext_retriever.models import ReferenceRecord, RetrievalCandidate
-from fulltext_retriever.providers.base import BaseProvider
+from fulltext_retriever.providers.base import BaseProvider, ProviderBatchResult
+from fulltext_retriever.providers.stage2_open_apis import raise_for_openalex_status
 
 logger = logging.getLogger(__name__)
+_MAX_SEMANTIC_SCHOLAR_BATCH_SIZE = 500
 
 
 class DblpProvider(BaseProvider):
@@ -66,7 +68,7 @@ class DblpProvider(BaseProvider):
 
 
 class SemanticScholarProvider(BaseProvider):
-    """Use the DOI paper-details endpoint to discover an open-access PDF."""
+    """Batch DOI lookups to discover exact-match open-access PDFs."""
 
     stage = 3
     name = "semantic_scholar"
@@ -77,43 +79,56 @@ class SemanticScholarProvider(BaseProvider):
         client: PoliteHttpClient,
         settings: Settings,
     ) -> list[RetrievalCandidate]:
-        doi = normalize_doi(record.doi)
-        if doi is None:
-            return []
+        results = await self.find_candidates_batch([record], client, settings)
+        if results[0].error is not None:
+            raise results[0].error
+        return results[0].candidates
+
+    async def find_candidates_batch(
+        self,
+        records: list[ReferenceRecord],
+        client: PoliteHttpClient,
+        settings: Settings,
+    ) -> list[ProviderBatchResult]:
+        results = [ProviderBatchResult(candidates=[]) for _ in records]
+        doi_indexes: dict[str, list[int]] = {}
+        for index, record in enumerate(records):
+            doi = normalize_doi(record.doi)
+            if doi is not None:
+                doi_indexes.setdefault(doi, []).append(index)
+
         headers = (
             {"x-api-key": settings.semantic_scholar_api_key}
             if settings.semantic_scholar_api_key
             else {}
         )
-        response = await client.get(
-            f"https://api.semanticscholar.org/graph/v1/paper/DOI:{quote(doi, safe='')}",
-            params={"fields": "externalIds,isOpenAccess,openAccessPdf"},
-            headers=headers,
-        )
-        if response.status_code == 404:
-            return []
-        response.raise_for_status()
-        paper = response.json()
-        external_ids = paper.get("externalIds") or {}
-        open_access_pdf = paper.get("openAccessPdf") or {}
-        pdf_url = open_access_pdf.get("url") if isinstance(open_access_pdf, dict) else None
-        if (
-            not isinstance(external_ids, dict)
-            or normalize_doi(external_ids.get("DOI")) != doi
-            or paper.get("isOpenAccess") is not True
-            or not isinstance(pdf_url, str)
-            or not _is_https_url(pdf_url)
-        ):
-            return []
-        return [
-            RetrievalCandidate(
-                stage=self.stage,
-                provider=self.name,
-                url=pdf_url,
-                content_kind="pdf",
-                license_hint=open_access_pdf.get("license"),
-            )
-        ]
+        dois = list(doi_indexes)
+        for offset in range(0, len(dois), _MAX_SEMANTIC_SCHOLAR_BATCH_SIZE):
+            chunk = dois[offset : offset + _MAX_SEMANTIC_SCHOLAR_BATCH_SIZE]
+            try:
+                response = await client.post(
+                    "https://api.semanticscholar.org/graph/v1/paper/batch",
+                    params={"fields": "externalIds,isOpenAccess,openAccessPdf"},
+                    json={"ids": [f"DOI:{doi}" for doi in chunk]},
+                    headers=headers,
+                )
+                if response.status_code == 404:
+                    continue
+                response.raise_for_status()
+                papers = response.json()
+                if not isinstance(papers, list) or len(papers) != len(chunk):
+                    raise ValueError("Semantic Scholar lieferte eine unvollständige Batch-Antwort.")
+            except Exception as exc:
+                for doi in chunk:
+                    for index in doi_indexes[doi]:
+                        results[index] = ProviderBatchResult(candidates=[], error=exc)
+                continue
+
+            for doi, paper in zip(chunk, papers, strict=True):
+                candidates = _semantic_scholar_candidates(paper, doi, self.name)
+                for index in doi_indexes[doi]:
+                    results[index] = ProviderBatchResult(candidates=candidates)
+        return results
 
 
 class OpenAireGraphProvider(BaseProvider):
@@ -137,12 +152,10 @@ class OpenAireGraphProvider(BaseProvider):
             else {}
         )
         response = await client.get(
-            "https://api.openaire.eu/graph/v3/research-products",
+            "https://api.openaire.eu/graph/v4/research-products",
             params={
-                "pid": f"doi:{doi}",
-                "type": "publication",
-                "accessRightLabel": "Open Access",
-                "pageSize": 10,
+                "filter": f"type:publication,ids.doi:{doi}",
+                "page_size": 10,
             },
             headers=headers,
         )
@@ -150,10 +163,10 @@ class OpenAireGraphProvider(BaseProvider):
             return []
         response.raise_for_status()
         payload = response.json()
-        results = payload.get("results", []) if isinstance(payload, dict) else []
+        products = payload.get("results", []) if isinstance(payload, dict) else []
 
         candidates: list[RetrievalCandidate] = []
-        for product in results:
+        for product in products:
             if not isinstance(product, dict) or not _openaire_matches_doi(product, doi):
                 continue
             for instance in product.get("instances") or []:
@@ -184,6 +197,35 @@ class OpenAireGraphProvider(BaseProvider):
                         )
                     )
         return _unique_candidates(candidates)
+
+
+def _semantic_scholar_candidates(
+    paper: object,
+    doi: str,
+    provider_name: str,
+) -> list[RetrievalCandidate]:
+    if not isinstance(paper, dict):
+        return []
+    external_ids = paper.get("externalIds") or {}
+    open_access_pdf = paper.get("openAccessPdf") or {}
+    pdf_url = open_access_pdf.get("url") if isinstance(open_access_pdf, dict) else None
+    if (
+        not isinstance(external_ids, dict)
+        or normalize_doi(external_ids.get("DOI")) != doi
+        or paper.get("isOpenAccess") is not True
+        or not isinstance(pdf_url, str)
+        or not _is_https_url(pdf_url)
+    ):
+        return []
+    return [
+        RetrievalCandidate(
+            stage=3,
+            provider=provider_name,
+            url=pdf_url,
+            content_kind="pdf",
+            license_hint=open_access_pdf.get("license"),
+        )
+    ]
 
 
 class DataCiteVersionProvider(BaseProvider):
@@ -224,7 +266,7 @@ class DataCiteVersionProvider(BaseProvider):
                 )
                 if openalex.status_code == 404:
                     continue
-                openalex.raise_for_status()
+                raise_for_openalex_status(openalex)
                 work = openalex.json()
             except RateLimitError:
                 raise

@@ -27,3 +27,11 @@ class ValidationError(RetrieverError):
 
 class ProviderNotConfiguredError(RetrieverError):
     """Ein benoetigter API-Key oder Token ist nicht gesetzt."""
+
+
+class ProviderAuthenticationError(RetrieverError):
+    """Provider credentials are present but not accepted or activated."""
+
+
+class ProviderUnavailableError(RetrieverError):
+    """A provider cannot currently serve requests for a known transient reason."""

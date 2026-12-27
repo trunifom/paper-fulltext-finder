@@ -68,19 +68,19 @@ async def test_dblp_returns_only_exact_doi_pdf_links(tmp_path: Path) -> None:
 async def test_semantic_scholar_requires_exact_open_access_doi_and_key(tmp_path: Path) -> None:
     settings = _settings(tmp_path, semantic_scholar_api_key="test-key")
     with respx.mock as router:
-        route = router.get(
-            "https://api.semanticscholar.org/graph/v1/paper/DOI:10.1000%2Fexample"
-        ).mock(
+        route = router.post("https://api.semanticscholar.org/graph/v1/paper/batch").mock(
             return_value=httpx.Response(
                 200,
-                json={
-                    "externalIds": {"DOI": "https://doi.org/10.1000/example"},
-                    "isOpenAccess": True,
-                    "openAccessPdf": {
-                        "url": "https://repository.example.org/article.pdf",
-                        "license": "CCBY",
+                json=[
+                    {
+                        "externalIds": {"DOI": "https://doi.org/10.1000/example"},
+                        "isOpenAccess": True,
+                        "openAccessPdf": {
+                            "url": "https://repository.example.org/article.pdf",
+                            "license": "CCBY",
+                        },
                     },
-                },
+                ],
             )
         )
         async with PoliteHttpClient(settings) as client:
@@ -89,16 +89,45 @@ async def test_semantic_scholar_requires_exact_open_access_doi_and_key(tmp_path:
             )
 
     assert route.call_count == 1
+    assert route.calls[0].request.read() == b'{"ids":["DOI:10.1000/example"]}'
     assert route.calls[0].request.headers["x-api-key"] == "test-key"
     assert len(candidates) == 1
     assert candidates[0].license_hint == "CCBY"
 
 
 @pytest.mark.asyncio
+async def test_semantic_scholar_splits_requests_at_api_batch_limit(tmp_path: Path) -> None:
+    records = [
+        ReferenceRecord(source_file="test.ris", doi=f"10.1000/paper-{index}")
+        for index in range(501)
+    ]
+    settings = _settings(tmp_path)
+    with respx.mock as router:
+        route = router.post("https://api.semanticscholar.org/graph/v1/paper/batch").mock(
+            side_effect=[
+                httpx.Response(200, json=[None] * 500),
+                httpx.Response(200, json=[None]),
+            ]
+        )
+        async with PoliteHttpClient(settings) as client:
+            results = await SemanticScholarProvider().find_candidates_batch(
+                records,
+                client,
+                settings,
+            )
+
+    assert route.call_count == 2
+    assert [
+        route_call.request.content.count(b'"DOI:') for route_call in route.calls
+    ] == [500, 1]
+    assert all(not result.candidates and result.error is None for result in results)
+
+
+@pytest.mark.asyncio
 async def test_openaire_returns_pdf_only_from_exact_open_access_product(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     with respx.mock as router:
-        route = router.get("https://api.openaire.eu/graph/v3/research-products").mock(
+        route = router.get("https://api.openaire.eu/graph/v4/research-products").mock(
             return_value=httpx.Response(
                 200,
                 json={
@@ -138,6 +167,9 @@ async def test_openaire_returns_pdf_only_from_exact_open_access_product(tmp_path
             candidates = await OpenAireGraphProvider().find_candidates(_record(), client, settings)
 
     assert route.call_count == 1
+    assert route.calls[0].request.url.params["filter"] == (
+        "type:publication,ids.doi:10.1000/example"
+    )
     assert [candidate.url for candidate in candidates] == [
         "https://repository.example.org/article.pdf"
     ]

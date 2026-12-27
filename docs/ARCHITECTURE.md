@@ -15,6 +15,11 @@ Artikel mit nichtleerem Text im `<body>` enthaelt. Externe Entitaeten und
 Netzwerkladevorgaenge sind bei der XML-Pruefung deaktiviert. Gueltige Dateien beider Formate werden im Lookup-Cache
 wiederverwendet; nur PDFs werden fuer Zotero-Staging bereitgestellt. API-Ausnahmen
 werden je Provider protokolliert, ohne den restlichen Batch abzubrechen.
+GET-/HEAD-Anfragen und Volltext-Streams wiederholen begrenzt Netzwerkfehler sowie
+temporäre HTTP-Statuscodes mit konfigurierbarem Backoff. HTTP 429 setzt einen
+hostbezogenen Cooldown; `Retry-After` und `X-RateLimit-Reset` werden berücksichtigt.
+PDF-/XML-Streams folgen Weiterleitungen ausdrücklich, limitieren jeden Zielhost
+und entfernen Zugangsdaten bei einem Wechsel des Origins.
 
 Die Rate-Limits werden aus `config/rate_limits.toml` geladen. Fehlt diese lokale,
 nicht einzucheckende Datei, dient `config/rate_limits.example.toml` als Vorlage.
@@ -92,10 +97,13 @@ nicht durch einen Verbindungstest aufgerufen.
    kein ungezieltes Harvesting statt. API- und Dateiantworten werden im
    Downloadpfad weiterhin auf echte PDF-Signaturen geprueft.
 3. **Stufe 3 — Preprint- & Versions-Matching (`stage3_preprints.py`)**
-   DBLP, Semantic Scholar (DOI-Detailabfrage mit `openAccessPdf`), OpenAIRE Graph V3
-   (gezielter `pid`-DOI-Filter und offene Instanzen) sowie DataCite Event Data
+   DBLP, Semantic Scholar (`POST /paper/batch`, bis zu 500 DOI-IDs pro Anfrage,
+   exakter DOI-Abgleich und `openAccessPdf`), OpenAIRE Graph V4 (gezielter
+   `ids.doi`-Filter und offene Instanzen) sowie DataCite Event Data
    (Versionsbeziehungen, anschliessender OpenAlex-DOI-Lookup). Die Zahl der
    nachverfolgten DataCite-Versionen ist ueber `max_version_candidates` begrenzt.
+   Bekannte OpenAlex-Fehler wie nicht aktivierte API-Schlüssel und vorübergehende
+   Nutzungsprüfungsausfälle werden in handlungsorientierte Hinweise übersetzt.
    Open Policy Finder bleibt eine getrennte Policy-Metadatenquelle und wird nicht
    als Volltext-Host behandelt.
 4. **Stufe 4 — Legale Verlags-TDM-APIs (`stage4_publisher_tdm.py`)**

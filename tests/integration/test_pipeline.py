@@ -4,11 +4,13 @@ from urllib.parse import quote
 
 import httpx
 import pikepdf
+import pytest
 import respx
 
 from fulltext_retriever.config import Settings
 from fulltext_retriever.models import ReferenceRecord, RetrievalStatus
 from fulltext_retriever.pipeline import process_records
+from fulltext_retriever.providers.stage3_preprints import SemanticScholarProvider
 
 
 def _make_pdf(path: Path) -> bytes:
@@ -41,14 +43,49 @@ def _unpaywall_url(doi: str) -> str:
 
 def _mock_empty_stage3(router: respx.Router) -> None:
     router.get("https://dblp.org/search/publ/api").mock(return_value=httpx.Response(404))
-    router.get(
-        re.compile(r"https://api\.semanticscholar\.org/graph/v1/paper/DOI:.*")
-    ).mock(return_value=httpx.Response(404))
-    router.get("https://api.openaire.eu/graph/v3/research-products").mock(
+    router.post("https://api.semanticscholar.org/graph/v1/paper/batch").mock(
+        return_value=httpx.Response(404)
+    )
+    router.get("https://api.openaire.eu/graph/v4/research-products").mock(
         return_value=httpx.Response(404)
     )
     router.get("https://api.datacite.org/events").mock(return_value=httpx.Response(404))
     router.head(re.compile(r"https://doi\.org/.*")).mock(return_value=httpx.Response(404))
+
+
+async def test_process_records_batches_semantic_scholar_dois(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dois = ["10.1000/first", "10.1000/second"]
+    settings = _settings(tmp_path, max_retries=0)
+    monkeypatch.setattr(
+        "fulltext_retriever.pipeline.build_default_providers",
+        lambda _settings: [SemanticScholarProvider()],
+    )
+
+    with respx.mock as router:
+        route = router.post(
+            "https://api.semanticscholar.org/graph/v1/paper/batch"
+        ).mock(
+            return_value=httpx.Response(
+                200,
+                json=[
+                    {"externalIds": {"DOI": doi}, "isOpenAccess": False}
+                    for doi in dois
+                ],
+            )
+        )
+        results = await process_records([_record(doi) for doi in dois], settings)
+
+    assert route.call_count == 1
+    assert route.calls[0].request.content == (
+        b'{"ids":["DOI:10.1000/first","DOI:10.1000/second"]}'
+    )
+    assert [result.status for result in results] == [
+        RetrievalStatus.NOT_FOUND,
+        RetrievalStatus.NOT_FOUND,
+    ]
 
 
 async def test_process_records_downloads_and_caches_valid_pdf(tmp_path: Path) -> None:

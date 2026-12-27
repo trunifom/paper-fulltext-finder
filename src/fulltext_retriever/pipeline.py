@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -14,7 +15,12 @@ import httpx
 from fulltext_retriever.cache.run_store import RetrievalRunStore
 from fulltext_retriever.cache.sqlite_store import SqliteCacheStore
 from fulltext_retriever.config import Settings
-from fulltext_retriever.exceptions import ProviderNotConfiguredError, RateLimitError
+from fulltext_retriever.exceptions import (
+    ProviderAuthenticationError,
+    ProviderNotConfiguredError,
+    ProviderUnavailableError,
+    RateLimitError,
+)
 from fulltext_retriever.export.zotero_bridge import stage_for_zotero
 from fulltext_retriever.http.client import PoliteHttpClient
 from fulltext_retriever.models import (
@@ -25,6 +31,7 @@ from fulltext_retriever.models import (
     RetrievalRunStatus,
     RetrievalStatus,
 )
+from fulltext_retriever.providers.base import ProviderBatchResult
 from fulltext_retriever.providers.registry import build_default_providers
 from fulltext_retriever.validation.pdf_validator import validate_pdf_file
 from fulltext_retriever.validation.xml_validator import validate_xml_file
@@ -32,26 +39,35 @@ from fulltext_retriever.validation.xml_validator import validate_xml_file
 logger = logging.getLogger(__name__)
 
 
+@dataclass
+class _RecordProcessingState:
+    result: RetrievalResult
+    cache_key: str
+    had_provider_error: bool = False
+    had_validation_failure: bool = False
+
+
 async def process_records(
     records: list[ReferenceRecord],
     settings: Settings,
     dry_run: bool = False,
 ) -> list[RetrievalResult]:
-    results: list[RetrievalResult] = []
+    results = [RetrievalResult(record=record) for record in records]
     providers = build_default_providers(settings)
 
     if dry_run:
-        for rec in records:
+        for rec, result in zip(records, results, strict=True):
             logger.info("[DRY-RUN] Record=%s DOI=%s Titel=%s", rec.source_id, rec.doi, rec.title)
-            results.append(RetrievalResult(record=rec, status=RetrievalStatus.PENDING))
+            result.status = RetrievalStatus.PENDING
         return results
 
     cache = SqliteCacheStore(settings.cache_db)
     await cache.init()
+    states: list[_RecordProcessingState] = []
 
     async with PoliteHttpClient(settings) as client:
-        for rec in records:
-            result = RetrievalResult(record=rec)
+        for result in results:
+            rec = result.record
             if not rec.doi:
                 result.status = RetrievalStatus.NOT_FOUND
                 result.attempts.append(
@@ -62,7 +78,6 @@ async def process_records(
                         detail="Kein DOI zum Nachschlagen vorhanden.",
                     )
                 )
-                results.append(result)
                 continue
 
             cache_key = rec.doi.lower()
@@ -86,7 +101,6 @@ async def process_records(
                 )
                 if result.status == RetrievalStatus.FOUND_PDF:
                     _stage_for_zotero(result, settings)
-                results.append(result)
                 continue
             if cached is not None and cached.status == RetrievalStatus.NOT_FOUND:
                 result.status = RetrievalStatus.NOT_FOUND
@@ -98,25 +112,36 @@ async def process_records(
                         detail="Kein Treffer im noch gültigen Negativ-Cache.",
                     )
                 )
-                results.append(result)
                 continue
+            states.append(_RecordProcessingState(result=result, cache_key=cache_key))
 
-            had_provider_error = False
-            had_validation_failure = False
-            for provider in providers:
-                try:
-                    candidates = await provider.find_candidates(rec, client, settings)
-                    result.attempts.append(
-                        AttemptLog(
-                            stage=provider.stage,
-                            provider=provider.name,
-                            outcome="candidates_found" if candidates else "no_candidates",
-                            detail=f"{len(candidates)} Kandidat(en) gefunden.",
-                        )
+        for provider in providers:
+            active_states = [
+                state for state in states if state.result.status == RetrievalStatus.PENDING
+            ]
+            if not active_states:
+                break
+            try:
+                batch_results = await provider.find_candidates_batch(
+                    [state.result.record for state in active_states],
+                    client,
+                    settings,
+                )
+                if len(batch_results) != len(active_states):
+                    raise RuntimeError(
+                        f"Provider {provider.name} lieferte eine unvollständige Batch-Antwort."
                     )
-                except Exception as exc:
-                    had_provider_error = True
-                    detail = _error_detail(exc)
+            except Exception as exc:
+                batch_results = [
+                    ProviderBatchResult(candidates=[], error=exc) for _ in active_states
+                ]
+
+            for state, batch_result in zip(active_states, batch_results, strict=True):
+                result = state.result
+                rec = result.record
+                if batch_result.error is not None:
+                    state.had_provider_error = True
+                    detail = _error_detail(batch_result.error)
                     logger.warning(
                         "Provider %s fehlgeschlagen fuer DOI %s: %s",
                         provider.name,
@@ -133,126 +158,146 @@ async def process_records(
                     )
                     continue
 
-                for candidate in candidates:
-                    content_kind = candidate.content_kind.casefold()
-                    if content_kind not in {"pdf", "xml"}:
-                        result.attempts.append(
-                            AttemptLog(
-                                stage=candidate.stage,
-                                provider=candidate.provider,
-                                outcome="unsupported_content",
-                                detail=(
-                                    "Dieser Durchlauf verarbeitet nur PDF- und JATS-XML-Kandidaten."
-                                ),
-                            )
-                        )
-                        continue
-
-                    status = (
-                        RetrievalStatus.FOUND_PDF
-                        if content_kind == "pdf"
-                        else RetrievalStatus.FOUND_XML
+                candidates = batch_result.candidates
+                result.attempts.append(
+                    AttemptLog(
+                        stage=provider.stage,
+                        provider=provider.name,
+                        outcome="candidates_found" if candidates else "no_candidates",
+                        detail=f"{len(candidates)} Kandidat(en) gefunden.",
                     )
-                    target_dir = settings.pdf_dir if content_kind == "pdf" else settings.xml_dir
-                    extension = "pdf" if content_kind == "pdf" else "xml"
-                    filename = f"{hashlib.sha256(cache_key.encode()).hexdigest()}.{extension}"
-                    target_path = target_dir / filename
-                    try:
-                        if content_kind == "pdf":
-                            saved_path, validation_reason = await _download_pdf(
-                                candidate,
-                                client,
-                                settings,
-                                target_path,
-                            )
-                        else:
-                            saved_path, validation_reason = await _download_xml(
-                                candidate,
-                                client,
-                                settings,
-                                target_path,
-                            )
-                    except Exception as exc:
-                        had_provider_error = True
-                        detail = _error_detail(exc)
-                        logger.warning(
-                            "Kandidat von %s fuer DOI %s fehlgeschlagen: %s",
-                            candidate.provider,
-                            rec.doi,
-                            detail,
-                        )
-                        result.attempts.append(
-                            AttemptLog(
-                                stage=candidate.stage,
-                                provider=candidate.provider,
-                                outcome="error",
-                                detail=detail,
-                            )
-                        )
-                        continue
+                )
+                await _process_candidates(
+                    state,
+                    candidates,
+                    client,
+                    cache,
+                    settings,
+                )
 
-                    if validation_reason is not None:
-                        had_validation_failure = True
-                        result.attempts.append(
-                            AttemptLog(
-                                stage=candidate.stage,
-                                provider=candidate.provider,
-                                outcome="failed_validation",
-                                detail=validation_reason,
-                            )
-                        )
-                        continue
-
-                    if saved_path is None:
-                        raise RuntimeError(
-                            "Volltext-Download endete ohne Datei oder Validierungsgrund."
-                        )
-
-                    result.status = status
-                    result.winning_stage = candidate.stage
-                    result.winning_provider = candidate.provider
-                    result.saved_path = saved_path
-                    result.attempts.append(
-                        AttemptLog(
-                            stage=candidate.stage,
-                            provider=candidate.provider,
-                            outcome="validated",
-                            detail=(
-                                "PDF heruntergeladen und strukturell validiert."
-                                if content_kind == "pdf"
-                                else "JATS-XML heruntergeladen und strukturell validiert."
-                            ),
-                        )
-                    )
-                    await cache.put(
-                        cache_key,
-                        status,
-                        provider=candidate.provider,
-                        saved_path=saved_path,
-                    )
-                    if status == RetrievalStatus.FOUND_PDF:
-                        _stage_for_zotero(result, settings)
-                    break
-
-                if result.status in {RetrievalStatus.FOUND_PDF, RetrievalStatus.FOUND_XML}:
-                    break
-
-            if result.status not in {RetrievalStatus.FOUND_PDF, RetrievalStatus.FOUND_XML}:
-                if had_validation_failure:
+        for state in states:
+            result = state.result
+            if result.status == RetrievalStatus.PENDING:
+                if state.had_validation_failure:
                     result.status = RetrievalStatus.FAILED_VALIDATION
-                elif had_provider_error:
+                elif state.had_provider_error:
                     result.status = RetrievalStatus.ERROR
                 else:
                     result.status = RetrievalStatus.NOT_FOUND
                     if settings.negative_cache_ttl_days > 0:
                         await cache.put(
-                            cache_key,
+                            state.cache_key,
                             RetrievalStatus.NOT_FOUND,
                             expires_at=datetime.now(UTC)
                             + timedelta(days=settings.negative_cache_ttl_days),
                         )
-            results.append(result)
     return results
+
+
+async def _process_candidates(
+    state: _RecordProcessingState,
+    candidates: list[RetrievalCandidate],
+    client: PoliteHttpClient,
+    cache: SqliteCacheStore,
+    settings: Settings,
+) -> None:
+    result = state.result
+    for candidate in candidates:
+        content_kind = candidate.content_kind.casefold()
+        if content_kind not in {"pdf", "xml"}:
+            result.attempts.append(
+                AttemptLog(
+                    stage=candidate.stage,
+                    provider=candidate.provider,
+                    outcome="unsupported_content",
+                    detail="Dieser Durchlauf verarbeitet nur PDF- und JATS-XML-Kandidaten.",
+                )
+            )
+            continue
+
+        status = (
+            RetrievalStatus.FOUND_PDF
+            if content_kind == "pdf"
+            else RetrievalStatus.FOUND_XML
+        )
+        target_dir = settings.pdf_dir if content_kind == "pdf" else settings.xml_dir
+        extension = "pdf" if content_kind == "pdf" else "xml"
+        filename = f"{hashlib.sha256(state.cache_key.encode()).hexdigest()}.{extension}"
+        target_path = target_dir / filename
+        try:
+            if content_kind == "pdf":
+                saved_path, validation_reason = await _download_pdf(
+                    candidate,
+                    client,
+                    settings,
+                    target_path,
+                )
+            else:
+                saved_path, validation_reason = await _download_xml(
+                    candidate,
+                    client,
+                    settings,
+                    target_path,
+                )
+        except Exception as exc:
+            state.had_provider_error = True
+            detail = _error_detail(exc)
+            logger.warning(
+                "Kandidat von %s fuer DOI %s fehlgeschlagen: %s",
+                candidate.provider,
+                result.record.doi,
+                detail,
+            )
+            result.attempts.append(
+                AttemptLog(
+                    stage=candidate.stage,
+                    provider=candidate.provider,
+                    outcome="error",
+                    detail=detail,
+                )
+            )
+            continue
+
+        if validation_reason is not None:
+            state.had_validation_failure = True
+            result.attempts.append(
+                AttemptLog(
+                    stage=candidate.stage,
+                    provider=candidate.provider,
+                    outcome="failed_validation",
+                    detail=validation_reason,
+                )
+            )
+            continue
+
+        if saved_path is None:
+            raise RuntimeError("Volltext-Download endete ohne Datei oder Validierungsgrund.")
+
+        result.status = status
+        result.winning_stage = candidate.stage
+        result.winning_provider = candidate.provider
+        result.saved_path = saved_path
+        result.attempts.append(
+            AttemptLog(
+                stage=candidate.stage,
+                provider=candidate.provider,
+                outcome="validated",
+                detail=(
+                    "PDF heruntergeladen und strukturell validiert."
+                    if content_kind == "pdf"
+                    else "JATS-XML heruntergeladen und strukturell validiert."
+                ),
+            )
+        )
+        await cache.put(
+            state.cache_key,
+            status,
+            provider=candidate.provider,
+            saved_path=saved_path,
+        )
+        if status == RetrievalStatus.FOUND_PDF:
+            _stage_for_zotero(result, settings)
+        return
 
 
 async def process_persisted_run(run_id: str, settings: Settings) -> None:
@@ -391,7 +436,14 @@ async def _download_xml(
 
 
 def _error_detail(exc: Exception) -> str:
-    if isinstance(exc, ProviderNotConfiguredError):
+    if isinstance(
+        exc,
+        (
+            ProviderAuthenticationError,
+            ProviderNotConfiguredError,
+            ProviderUnavailableError,
+        ),
+    ):
         return str(exc)
     if isinstance(exc, RateLimitError):
         if exc.retry_after_s is not None:

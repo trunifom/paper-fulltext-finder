@@ -5,6 +5,10 @@ import pytest
 import respx
 
 from fulltext_retriever.config import Settings
+from fulltext_retriever.exceptions import (
+    ProviderAuthenticationError,
+    ProviderUnavailableError,
+)
 from fulltext_retriever.http.client import PoliteHttpClient
 from fulltext_retriever.models import ReferenceRecord
 from fulltext_retriever.providers.catalog import DEFAULT_PROVIDER_ORDER
@@ -69,6 +73,32 @@ async def test_openalex_returns_no_candidates_for_unknown_doi(tmp_path: Path) ->
             )
 
     assert candidates == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status_code", "error_code", "error_type"),
+    [
+        (403, "key_not_activated", ProviderAuthenticationError),
+        (503, "usage_lookup_failed", ProviderUnavailableError),
+    ],
+)
+async def test_openalex_surfaces_actionable_provider_errors(
+    tmp_path: Path,
+    status_code: int,
+    error_code: str,
+    error_type: type[Exception],
+) -> None:
+    settings = _settings(tmp_path, max_retries=0)
+    with respx.mock:
+        respx.get(
+            "https://api.openalex.org/works/https://doi.org/10.1000/example"
+        ).mock(
+            return_value=httpx.Response(status_code, json={"error": error_code})
+        )
+        async with PoliteHttpClient(settings) as client:
+            with pytest.raises(error_type, match="OpenAlex"):
+                await OpenAlexProvider().find_candidates(_record(), client, settings)
 
 
 @pytest.mark.asyncio

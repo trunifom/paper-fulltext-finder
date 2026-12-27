@@ -7,6 +7,7 @@ import respx
 from fulltext_retriever.config import Settings
 from fulltext_retriever.http.client import PoliteHttpClient
 from fulltext_retriever.models import ReferenceRecord
+from fulltext_retriever.providers.catalog import DEFAULT_PROVIDER_ORDER
 from fulltext_retriever.providers.registry import build_default_providers
 from fulltext_retriever.providers.stage2_open_apis import (
     ArxivProvider,
@@ -307,3 +308,47 @@ def test_provider_factory_respects_enabled_stages_and_api_key(tmp_path: Path) ->
     ]
 
     assert build_default_providers(_settings(tmp_path, enabled_stages=[1])) == []
+
+
+def test_provider_factory_applies_order_and_disables_providers(tmp_path: Path) -> None:
+    settings = _settings(
+        tmp_path,
+        enabled_stages=[2, 3],
+        core_api_key="test-key",
+        provider_order=[
+            "dblp",
+            "openalex",
+            "unpaywall",
+            "core_v3",
+            "arxiv",
+            "europepmc_chain",
+            "zenodo",
+            "open_research_europe",
+        ],
+        disabled_providers=["zenodo", "semantic_scholar"],
+    )
+
+    assert [provider.name for provider in build_default_providers(settings)] == [
+        "openalex",
+        "unpaywall",
+        "core_v3",
+        "arxiv",
+        "europepmc_chain",
+        "open_research_europe",
+        "dblp",
+        "openaire_graph",
+        "datacite_versions",
+    ]
+
+
+def test_provider_catalog_matches_registered_providers(tmp_path: Path) -> None:
+    settings = _settings(
+        tmp_path,
+        enabled_stages=[1, 2, 3, 4, 5, 7],
+        core_api_key="test-key",
+        unpaywall_snapshot_path=tmp_path / "snapshot.jsonl",
+    )
+
+    assert {provider.name for provider in build_default_providers(settings)} == set(
+        DEFAULT_PROVIDER_ORDER
+    )

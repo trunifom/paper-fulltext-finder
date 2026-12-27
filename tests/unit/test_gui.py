@@ -80,6 +80,8 @@ def test_settings_panel_saves_profile_without_secrets(
 
     app.text_input(key="settings_0_contact_email").set_value("profile@example.org")
     app.text_input(key="settings_0_openalex_api_key").set_value("new-test-secret")
+    app.multiselect(key="settings_0_provider_order").set_value(["openalex", "unpaywall"])
+    app.multiselect(key="settings_0_disabled_providers").set_value(["core_v3"])
     app.form_submit_button(key="profile_save_0").click().run(timeout=30)
 
     profile = tmp_path / "settings.toml"
@@ -87,6 +89,8 @@ def test_settings_panel_saves_profile_without_secrets(
     assert profile.is_file()
     contents = profile.read_text(encoding="utf-8")
     assert 'contact_email = "profile@example.org"' in contents
+    assert 'provider_order = ["openalex", "unpaywall"]' in contents
+    assert 'disabled_providers = ["core_v3"]' in contents
     assert "[api_keys]" not in contents
     assert "existing-test-secret" not in contents
     assert "new-test-secret" not in contents

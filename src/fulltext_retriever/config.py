@@ -9,11 +9,12 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from pydantic import ValidationError as PydanticValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from fulltext_retriever.exceptions import ConfigurationError
+from fulltext_retriever.providers.catalog import DEFAULT_PROVIDER_ORDER
 
 _PROFILE_SECTION_MAP: dict[str, dict[str, str]] = {
     "general": {
@@ -48,6 +49,8 @@ _PROFILE_SECTION_MAP: dict[str, dict[str, str]] = {
     },
     "pipeline": {
         "enabled_stages": "enabled_stages",
+        "provider_order": "provider_order",
+        "disabled_providers": "disabled_providers",
         "enable_browser_fallback": "enable_browser_fallback",
         "unpaywall_snapshot_path": "unpaywall_snapshot_path",
         "request_timeout_s": "request_timeout_s",
@@ -137,6 +140,8 @@ class Settings(BaseSettings):
     max_wayback_candidates: int = Field(default=5, ge=1, le=50)
     domain_rate_limits: dict[str, DomainRateLimit] = Field(default_factory=dict)
     enabled_stages: list[int] = Field(default_factory=lambda: [1, 2, 3, 4, 5, 7])
+    provider_order: list[str] = Field(default_factory=lambda: list(DEFAULT_PROVIDER_ORDER))
+    disabled_providers: list[str] = Field(default_factory=list)
     enable_browser_fallback: bool = False
     unpaywall_snapshot_path: Path | None = None
     wayback_allowed_domains: list[str] = Field(
@@ -152,6 +157,16 @@ class Settings(BaseSettings):
     allow_shadow_libraries: bool = False
     allow_paywall_bypass_services: bool = False
     respect_publisher_bulk_bans: bool = True
+
+    @field_validator("provider_order", "disabled_providers")
+    @classmethod
+    def validate_provider_names(cls, names: list[str]) -> list[str]:
+        if len(names) != len(set(names)):
+            raise ValueError("Provider-Namen dürfen nicht mehrfach vorkommen.")
+        unknown_names = sorted(set(names).difference(DEFAULT_PROVIDER_ORDER))
+        if unknown_names:
+            raise ValueError(f"Unbekannte Provider: {', '.join(unknown_names)}.")
+        return names
 
     def build_user_agent(self) -> str:
         return f"{self.user_agent_app} (mailto:{self.contact_email})"

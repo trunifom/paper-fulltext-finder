@@ -34,6 +34,10 @@ from fulltext_retriever.models import (
     RetrievalRunStatus,
     RetrievalStatus,
 )
+from fulltext_retriever.providers.catalog import (
+    DEFAULT_PROVIDER_ORDER,
+    PROVIDER_LABELS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -243,6 +247,24 @@ def _render_settings_panel(settings: Settings) -> None:
                 key=f"settings_{generation}_enabled_stages",
                 help="Stufe 6 bleibt ein ausdrückliches Opt-in.",
             )
+            provider_order = st.multiselect(
+                "Provider-Reihenfolge innerhalb einer Stufe",
+                options=list(DEFAULT_PROVIDER_ORDER),
+                default=settings.provider_order,
+                format_func=lambda name: PROVIDER_LABELS[name],
+                key=f"settings_{generation}_provider_order",
+                help=(
+                    "Die Stufenreihenfolge bleibt unverändert. Nicht aufgeführte Provider "
+                    "folgen innerhalb ihrer Stufe der Standardreihenfolge."
+                ),
+            )
+            disabled_providers = st.multiselect(
+                "Deaktivierte Provider",
+                options=list(DEFAULT_PROVIDER_ORDER),
+                default=settings.disabled_providers,
+                format_func=lambda name: PROVIDER_LABELS[name],
+                key=f"settings_{generation}_disabled_providers",
+            )
             enable_browser_fallback = st.checkbox(
                 "Optionalen Browser-Fallback aktivieren",
                 value=settings.enable_browser_fallback,
@@ -345,6 +367,8 @@ def _render_settings_panel(settings: Settings) -> None:
                 "user_agent_app": user_agent_app,
                 "log_level": log_level,
                 "enabled_stages": enabled_stages,
+                "provider_order": provider_order,
+                "disabled_providers": disabled_providers,
                 "enable_browser_fallback": enable_browser_fallback,
                 "request_timeout_s": timeout,
                 "negative_cache_ttl_days": negative_cache_ttl,

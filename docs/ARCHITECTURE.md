@@ -19,6 +19,9 @@ werden je Provider protokolliert, ohne den restlichen Batch abzubrechen.
 Die Rate-Limits werden aus `config/rate_limits.toml` geladen. Fehlt diese lokale,
 nicht einzucheckende Datei, dient `config/rate_limits.example.toml` als Vorlage.
 Pro Host gelten damit sowohl die Anfragerate als auch die maximale Parallelitaet.
+Provider lassen sich im TOML-Profil oder in der GUI einzeln deaktivieren und
+innerhalb derselben Kaskadenstufe sortieren. Die Reihenfolge der Stufen bleibt
+fest; nicht explizit angeordnete Provider folgen der Registry-Standardreihenfolge.
 Secrets bleiben ausschliesslich in Request-Headern bzw. API-Parametern und werden
 nicht in Kandidatenberichte serialisiert.
 

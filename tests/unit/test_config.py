@@ -4,6 +4,7 @@ import pytest
 
 from fulltext_retriever.config import Settings, write_settings_profile
 from fulltext_retriever.exceptions import ConfigurationError
+from fulltext_retriever.providers.catalog import DEFAULT_PROVIDER_ORDER
 
 
 def test_settings_load_toml_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -17,6 +18,8 @@ def test_settings_load_toml_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         "[pipeline]\n"
         "negative_cache_ttl_days = 3\n"
         "enabled_stages = [1, 2]\n"
+        'provider_order = ["openalex", "unpaywall"]\n'
+        'disabled_providers = ["core_v3"]\n'
         "[validation]\n"
         "min_pdf_bytes = 512\n",
         encoding="utf-8",
@@ -28,6 +31,8 @@ def test_settings_load_toml_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert settings.cache_db == Path("cache/profile.sqlite")
     assert settings.negative_cache_ttl_days == 3
     assert settings.enabled_stages == [1, 2]
+    assert settings.provider_order == ["openalex", "unpaywall"]
+    assert settings.disabled_providers == ["core_v3"]
     assert settings.min_pdf_bytes == 512
 
 
@@ -58,6 +63,30 @@ def test_invalid_toml_settings_raise_configuration_error(
 
     with pytest.raises(ConfigurationError, match="ungültige Einstellungen"):
         Settings.from_profile(profile)
+
+
+@pytest.mark.parametrize(
+    ("field_name", "configured_names"),
+    [
+        ("provider_order", ["unknown_provider"]),
+        ("disabled_providers", ["unknown_provider"]),
+        ("provider_order", ["openalex", "openalex"]),
+        ("disabled_providers", ["openalex", "openalex"]),
+    ],
+)
+def test_invalid_provider_configuration_raises_configuration_error(
+    tmp_path: Path,
+    field_name: str,
+    configured_names: list[str],
+) -> None:
+    profile = tmp_path / "settings.toml"
+    profile.write_text(
+        f"[pipeline]\n{field_name} = {configured_names!r}\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigurationError, match="ungültige Einstellungen"):
+        Settings.from_profile(profile, rate_limits_path=None)
 
 
 def test_settings_load_domain_rate_limits(tmp_path: Path) -> None:
@@ -108,6 +137,7 @@ def test_settings_profile_writer_excludes_secrets_by_default(
     loaded = Settings.from_profile(profile, rate_limits_path=None)
     assert loaded.contact_email == "reader@example.org"
     assert loaded.enabled_stages == [1, 2]
+    assert loaded.provider_order == list(DEFAULT_PROVIDER_ORDER)
     assert loaded.cache_db == tmp_path / "cache.sqlite"
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fulltext_retriever.config import Settings
 from fulltext_retriever.providers.base import BaseProvider
+from fulltext_retriever.providers.catalog import DEFAULT_PROVIDER_ORDER
 from fulltext_retriever.providers.stage1_snapshot import LocalSnapshotProvider
 from fulltext_retriever.providers.stage2_open_apis import (
     ArxivProvider,
@@ -57,4 +58,16 @@ def build_default_providers(settings: Settings) -> list[BaseProvider]:
         providers.append(SignpostingProvider())
     if 7 in settings.enabled_stages:
         providers.append(WaybackArchiveProvider())
-    return providers
+
+    disabled_providers = set(settings.disabled_providers)
+    provider_positions = {name: index for index, name in enumerate(settings.provider_order)}
+    enabled_providers = [
+        provider for provider in providers if provider.name not in disabled_providers
+    ]
+    enabled_providers.sort(
+        key=lambda provider: (
+            provider.stage,
+            provider_positions.get(provider.name, len(DEFAULT_PROVIDER_ORDER)),
+        )
+    )
+    return enabled_providers

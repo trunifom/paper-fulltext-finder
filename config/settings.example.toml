@@ -28,6 +28,15 @@ browser_profile_dir = "browser_profile"
 [pipeline]
 # Aktive Kaskaden-Stufen (1 bis 7)
 enabled_stages = [1, 2, 3, 4, 5, 7]
+# Reihenfolge nur innerhalb derselben Stufe; nicht aufgeführte Provider bleiben dahinter.
+provider_order = [
+  "local_snapshot", "unpaywall", "openalex", "core_v3", "europepmc_chain",
+  "arxiv", "zenodo", "open_research_europe", "dblp", "semantic_scholar",
+  "openaire_graph", "datacite_versions", "publisher_tdm", "fair_signposting",
+  "wayback_archive"
+]
+# Provider bei Bedarf gezielt deaktivieren.
+disabled_providers = []
 # Stufe 6 (persistenter Browser-Fallback) bewusst nur manuell aktivieren!
 enable_browser_fallback = false
 # Lokaler Unpaywall-JSON-Lines-Snapshot (.jsonl oder .jsonl.gz; empfohlen ab > 100.000 DOIs/Tag)

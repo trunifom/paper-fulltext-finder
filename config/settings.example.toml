@@ -12,6 +12,7 @@ elsevier_api_key = ""
 elsevier_insttoken = ""
 wiley_tdm_token = ""
 springer_oa_api_key = ""
+springer_fulltext_api_key = ""
 ieee_api_key = ""
 
 [paths]

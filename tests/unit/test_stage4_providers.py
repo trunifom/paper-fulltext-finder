@@ -61,24 +61,22 @@ async def test_wiley_requires_tdm_token_and_routes_only_wiley_dois(tmp_path: Pat
     provider = PublisherTdmProvider()
     unconfigured = _settings(tmp_path)
     async with PoliteHttpClient(unconfigured) as client:
-        assert await provider.find_candidates(
-            _record("10.1002/example"), client, unconfigured
-        ) == []
-        assert await provider.find_candidates(
-            _record("10.1016/example"), client, unconfigured
-        ) == []
-        assert await provider.find_candidates(
-            _record("10.1007/example"), client, unconfigured
-        ) == []
-        assert await provider.find_candidates(
-            _record("10.1109/example"), client, unconfigured
-        ) == []
+        assert (
+            await provider.find_candidates(_record("10.1002/example"), client, unconfigured) == []
+        )
+        assert (
+            await provider.find_candidates(_record("10.1016/example"), client, unconfigured) == []
+        )
+        assert (
+            await provider.find_candidates(_record("10.1007/example"), client, unconfigured) == []
+        )
+        assert (
+            await provider.find_candidates(_record("10.1109/example"), client, unconfigured) == []
+        )
 
     settings = _settings(tmp_path, wiley_tdm_token="test-wiley-token")
     async with PoliteHttpClient(settings) as client:
-        candidates = await provider.find_candidates(
-            _record("10.1111/example"), client, settings
-        )
+        candidates = await provider.find_candidates(_record("10.1111/example"), client, settings)
 
     assert len(candidates) == 1
     assert candidates[0].url == (
@@ -88,7 +86,9 @@ async def test_wiley_requires_tdm_token_and_routes_only_wiley_dois(tmp_path: Pat
 
 
 @pytest.mark.asyncio
-async def test_springer_returns_only_exact_open_access_pdf_links(tmp_path: Path) -> None:
+async def test_springer_returns_exact_open_access_pdf_and_jats_candidates(
+    tmp_path: Path,
+) -> None:
     doi = "10.1007/s00000-025-00001-x"
     settings = _settings(tmp_path, springer_oa_api_key="test-springer-key")
     with respx.mock as router:
@@ -147,8 +147,42 @@ async def test_springer_returns_only_exact_open_access_pdf_links(tmp_path: Path)
     assert route.call_count == 1
     assert route.calls[0].request.url.params["api_key"] == "test-springer-key"
     assert [candidate.url for candidate in candidates] == [
-        "https://link.springer.com/content/pdf/paper.pdf"
+        "https://link.springer.com/content/pdf/paper.pdf",
+        "https://api.springernature.com/openaccess/jats",
     ]
+    jats_candidate = candidates[1]
+    assert jats_candidate.content_kind == "xml"
+    assert jats_candidate.request_params == {
+        "q": f"doi:{doi}",
+        "api_key": "test-springer-key",
+    }
+    assert "test-springer-key" not in jats_candidate.model_dump_json()
+
+
+@pytest.mark.asyncio
+async def test_springer_fulltext_key_is_used_for_jats_request(
+    tmp_path: Path,
+) -> None:
+    doi = "10.1007/s00000-025-00001-x"
+    settings = _settings(
+        tmp_path,
+        springer_oa_api_key="test-metadata-key",
+        springer_fulltext_api_key="test-fulltext-key",
+    )
+    with respx.mock as router:
+        metadata = router.get("https://api.springernature.com/openaccess/json").mock(
+            return_value=httpx.Response(
+                200,
+                json={"records": [{"doi": doi, "openaccess": "true", "url": []}]},
+            )
+        )
+        async with PoliteHttpClient(settings) as client:
+            candidates = await PublisherTdmProvider().find_candidates(
+                _record(doi), client, settings
+            )
+
+    assert metadata.calls.last.request.url.params["api_key"] == "test-metadata-key"
+    assert candidates[0].request_params["api_key"] == "test-fulltext-key"
 
 
 @pytest.mark.asyncio
@@ -157,8 +191,7 @@ async def test_ieee_requires_exact_open_access_metadata_and_https_pdf(tmp_path: 
     settings = _settings(tmp_path, ieee_api_key="test-ieee-key")
     with respx.mock as router:
         route = router.get(
-            "https://ieeexploreapi.ieee.org/api/v1/articles/doi/"
-            f"{quote(doi, safe='/')}"
+            f"https://ieeexploreapi.ieee.org/api/v1/articles/doi/{quote(doi, safe='/')}"
         ).mock(
             return_value=httpx.Response(
                 200,

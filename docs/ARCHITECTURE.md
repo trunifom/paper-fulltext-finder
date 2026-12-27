@@ -101,10 +101,12 @@ nicht durch einen Verbindungstest aufgerufen.
 4. **Stufe 4 — Legale Verlags-TDM-APIs (`stage4_publisher_tdm.py`)**
    Elsevier Article Retrieval (PDF, nur mit API-Key und passendem Content-Entitlement,
    optional `X-ELS-Insttoken`), Wiley TDM (PDF, nur mit Token und berechtigtem
-   Journalzugriff), Springer Nature Open Access API und IEEE Xplore DOI API.
+   Journalzugriff),    Springer Nature Open Access API (PDF und JATS-Volltext) und IEEE Xplore DOI API.
    Springer- und IEEE-Metadaten werden auf exakte DOI, Open-Access-Status und
-   vertrauenswuerdige PDF-URLs geprueft. API-Schluessel werden nicht in Kandidatenberichte
-   serialisiert; bei domainuebergreifenden PDF-Weiterleitungen werden Auth-Header entfernt.
+   vertrauenswuerdige PDF-URLs geprueft. Springer-JATS wird nur fuer einen exakt
+   abgeglichenen Open-Access-Treffer angefordert; API-Schluessel in Kandidaten-
+   Requestparametern werden nicht serialisiert. Bei domainuebergreifenden PDF-
+   Weiterleitungen werden Auth-Header entfernt.
 5. **Stufe 5 — FAIR Signposting & Content Negotiation (`stage5_signposting.py`)**
    Gezielte DOI-Anfrage an `doi.org` mit `Accept: application/pdf`; RFC-8288-`Link`-Header
    werden vor einer Dateiannahme ausgewertet. Nur sichere HTTPS-Links mit `rel=item`

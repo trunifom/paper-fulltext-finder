@@ -46,10 +46,7 @@ class PublisherTdmProvider(BaseProvider):
                 headers["X-ELS-Insttoken"] = settings.elsevier_insttoken
             return [
                 _candidate(
-                    url=(
-                        "https://api.elsevier.com/content/article/doi/"
-                        f"{quote(doi, safe='/')}"
-                    ),
+                    url=(f"https://api.elsevier.com/content/article/doi/{quote(doi, safe='/')}"),
                     provider=self.name,
                     headers=headers,
                     note=(
@@ -90,11 +87,12 @@ class PublisherTdmProvider(BaseProvider):
         client: PoliteHttpClient,
         settings: Settings,
     ) -> list[RetrievalCandidate]:
-        if not settings.springer_oa_api_key:
+        metadata_api_key = settings.springer_oa_api_key or settings.springer_fulltext_api_key
+        if not metadata_api_key:
             return []
         response = await client.get(
             "https://api.springernature.com/openaccess/json",
-            params={"q": f"doi:{doi}", "api_key": settings.springer_oa_api_key},
+            params={"q": f"doi:{doi}", "api_key": metadata_api_key},
             follow_redirects=False,
         )
         _reject_unexpected_redirect(response)
@@ -127,6 +125,21 @@ class PublisherTdmProvider(BaseProvider):
                         note="Springer Nature Open Access API.",
                     )
                 )
+            candidates.append(
+                _candidate(
+                    url="https://api.springernature.com/openaccess/jats",
+                    provider=self.name,
+                    content_kind="xml",
+                    request_params={
+                        "q": f"doi:{doi}",
+                        "api_key": settings.springer_fulltext_api_key or metadata_api_key,
+                    },
+                    note=(
+                        "Springer Nature Open Access API; vollständiger JATS-XML-Text für "
+                        "einen exakt abgeglichenen Open-Access-Artikel."
+                    ),
+                )
+            )
         return _unique_candidates(candidates)
 
     async def _ieee_candidates(
@@ -138,8 +151,7 @@ class PublisherTdmProvider(BaseProvider):
         if not settings.ieee_api_key:
             return []
         response = await client.get(
-            "https://ieeexploreapi.ieee.org/api/v1/articles/doi/"
-            f"{quote(doi, safe='/')}",
+            f"https://ieeexploreapi.ieee.org/api/v1/articles/doi/{quote(doi, safe='/')}",
             params={"apikey": settings.ieee_api_key, "format": "json"},
             follow_redirects=False,
         )
@@ -174,17 +186,20 @@ def _candidate(
     url: str,
     provider: str,
     headers: dict[str, str] | None = None,
+    content_kind: str = "pdf",
     license_hint: object = None,
     note: str | None = None,
+    request_params: dict[str, str] | None = None,
 ) -> RetrievalCandidate:
     return RetrievalCandidate(
         stage=4,
         provider=provider,
         url=url,
-        content_kind="pdf",
+        content_kind=content_kind,
         license_hint=license_hint if isinstance(license_hint, str) else None,
         note=note,
         request_headers=headers or {},
+        request_params=request_params or {},
     )
 
 

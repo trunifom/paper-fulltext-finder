@@ -11,6 +11,7 @@ from fulltext_retriever.models import ReferenceRecord, RetrievalCandidate, Retri
 from fulltext_retriever.pipeline import process_records
 from fulltext_retriever.providers.base import BaseProvider
 from fulltext_retriever.providers.stage2_open_apis import EuropePmcChainProvider
+from fulltext_retriever.providers.stage4_publisher_tdm import PublisherTdmProvider
 
 _DOWNLOAD_URL = "https://repository.example.org/article.xml"
 _VALID_JATS = b'<article xmlns="http://jats.nlm.nih.gov"><body><p>Full text</p></body></article>'
@@ -181,6 +182,47 @@ async def test_europe_pmc_fulltext_outage_uses_legal_xml_fallbacks(
     assert oai_download.calls.last.request.headers["Accept-Encoding"] == "gzip, deflate"
     assert efetch_download.call_count == (1 if fallback != "pmc_oai" else 0)
     assert bioc_download.call_count == (1 if fallback == "bioc" else 0)
+
+
+async def test_springer_jats_candidate_uses_hidden_request_parameters(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "fulltext_retriever.pipeline.build_default_providers",
+        lambda _settings: [PublisherTdmProvider()],
+    )
+    doi = "10.1007/s00000-025-00001-x"
+    settings = Settings(
+        cache_db=tmp_path / "cache.sqlite",
+        pdf_dir=tmp_path / "pdf",
+        xml_dir=tmp_path / "xml",
+        quarantine_dir=tmp_path / "quarantine",
+        springer_oa_api_key="metadata-key",
+        springer_fulltext_api_key="fulltext-key",
+    )
+    with respx.mock as router:
+        router.get("https://api.springernature.com/openaccess/json").mock(
+            return_value=httpx.Response(
+                200,
+                json={"records": [{"doi": doi, "openaccess": "true", "url": []}]},
+            )
+        )
+        jats_download = router.get("https://api.springernature.com/openaccess/jats").mock(
+            return_value=httpx.Response(200, content=_VALID_JATS)
+        )
+
+        result = (
+            await process_records(
+                [ReferenceRecord(source_file="input.ris", doi=doi)],
+                settings,
+            )
+        )[0]
+
+    assert result.status == RetrievalStatus.FOUND_XML
+    assert result.saved_path is not None
+    assert jats_download.calls.last.request.url.params["q"] == f"doi:{doi}"
+    assert jats_download.calls.last.request.url.params["api_key"] == "fulltext-key"
 
 
 @pytest.mark.parametrize(

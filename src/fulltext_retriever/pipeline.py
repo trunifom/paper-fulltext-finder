@@ -323,7 +323,11 @@ async def _download_pdf(
     temp_path = target_path.with_name(f".{target_path.name}.{uuid4().hex}.part")
 
     try:
-        async with client.stream(candidate.url, headers=candidate.request_headers) as response:
+        async with client.stream(
+            candidate.url,
+            headers=candidate.request_headers,
+            params=candidate.request_params or None,
+        ) as response:
             response.raise_for_status()
             with temp_path.open("wb") as output:
                 async for chunk in response.aiter_bytes():
@@ -354,12 +358,16 @@ async def _download_xml(
     settings: Settings,
     target_path: Path,
 ) -> tuple[Path | None, str | None]:
-    """Stream, validate, and atomically place one JATS XML candidate."""
+    """Stream, validate, and atomically place one full-text XML candidate."""
     settings.xml_dir.mkdir(parents=True, exist_ok=True)
     temp_path = target_path.with_name(f".{target_path.name}.{uuid4().hex}.part")
 
     try:
-        async with client.stream(candidate.url, headers=candidate.request_headers) as response:
+        async with client.stream(
+            candidate.url,
+            headers=candidate.request_headers,
+            params=candidate.request_params or None,
+        ) as response:
             response.raise_for_status()
             with temp_path.open("wb") as output:
                 async for chunk in response.aiter_bytes():

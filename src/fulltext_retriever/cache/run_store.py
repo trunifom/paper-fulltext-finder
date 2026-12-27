@@ -132,7 +132,24 @@ class RetrievalRunStore:
             if row is None:
                 await db.rollback()
                 raise KeyError(f"Unbekannter Lauf: {run_id}")
-            if row[0] == RetrievalRunStatus.COMPLETED.value:
+            if row[0] in {
+                RetrievalRunStatus.COMPLETED.value,
+                RetrievalRunStatus.CANCEL_REQUESTED.value,
+            }:
+                if row[0] == RetrievalRunStatus.CANCEL_REQUESTED.value:
+                    await db.execute(
+                        """
+                        UPDATE retrieval_runs
+                        SET status = ?, updated_at = ?
+                        WHERE run_id = ? AND status = ?
+                        """,
+                        (
+                            RetrievalRunStatus.CANCELLED.value,
+                            _now(),
+                            run_id,
+                            RetrievalRunStatus.CANCEL_REQUESTED.value,
+                        ),
+                    )
                 await db.commit()
                 return False
             await db.execute(

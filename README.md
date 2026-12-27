@@ -61,6 +61,15 @@ Berichte werden als `latest_report.json`, `latest_report.csv` und
 `latest_follow_up.csv` im konfigurierten Berichtsordner abgelegt. Validierte PDFs
 werden bei aktivierter Zotero-Übergabe zusätzlich nach `data/staging_zotero/` kopiert.
 
+CLI-Läufe werden dauerhaft in derselben SQLite-Datenbank wie der Lookup-Cache
+gespeichert. `run` gibt eine Lauf-ID aus; mit `runs` und `status <Lauf-ID>` lassen
+sich Fortschritt und Zustand später prüfen. `pause <Lauf-ID>` und
+`cancel <Lauf-ID>` fordern eine Unterbrechung nach dem aktuellen Datensatz an.
+`resume <Lauf-ID>` setzt einen noch wartenden Worker fort. Nach einem beendeten
+oder abgestürzten Worker kann der Lauf mit
+`resume <Lauf-ID> --restart` wieder aufgenommen werden; vorher sicherstellen,
+dass kein anderer Prozess denselben Lauf bearbeitet.
+
 Nach erfolgreicher Installation empfiehlt sich ein Lockfile (`uv lock` oder `pip freeze > requirements.lock`).
 
 ## Zotero-Uebergabe

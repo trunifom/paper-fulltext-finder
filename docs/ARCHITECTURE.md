@@ -40,6 +40,17 @@ oder verwaiste laufende Läufe fortgesetzt werden.
 Abgeschlossene Läufe erzeugen JSON-, CSV- und Nacharbeitsberichte je Lauf sowie
 die weiterhin bereitgestellten `latest_report`-Dateien.
 
+## CLI-Laufsteuerung
+
+Der CLI-Befehl `run` verwendet denselben `RetrievalRunStore` wie die GUI und gibt
+die persistente Lauf-ID aus. `runs` und `status <Lauf-ID>` lesen den Fortschritt;
+`pause` und `cancel` schreiben Steuerungsanforderungen, die ein aktiver Worker
+zwischen Datensätzen beachtet. `resume <Lauf-ID>` signalisiert einem pausierten
+Worker. Für die Wiederaufnahme nach Prozessende startet
+`resume <Lauf-ID> --restart` den Worker erneut; diese Option darf nur verwendet
+werden, wenn kein zweiter Prozess denselben Lauf bearbeitet. Ein ausstehender
+Abbruch wird beim Neustart abgeschlossen und nicht versehentlich weitergeführt.
+
 ## GUI-Diagnose
 
 Der Diagnosebereich zeigt effektive Umgebungs-/Profilstatus ohne Zugangsdaten,

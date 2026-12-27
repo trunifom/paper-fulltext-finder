@@ -87,6 +87,20 @@ async def test_run_store_tracks_pause_cancel_and_resume_transitions(tmp_path: Pa
 
 
 @pytest.mark.asyncio
+async def test_run_store_does_not_start_a_run_with_a_pending_cancel(tmp_path: Path) -> None:
+    store = RetrievalRunStore(tmp_path / "runs.sqlite")
+    await store.init()
+    run_id = await store.create_run([_record(1)])
+    assert await store.request_cancel(run_id)
+
+    assert await store.start_run(run_id) is False
+    assert await store.get_status(run_id) == RetrievalRunStatus.CANCELLED
+    summary = await store.get_run(run_id)
+    assert summary is not None
+    assert summary.completed_records == 0
+
+
+@pytest.mark.asyncio
 async def test_run_store_marks_empty_runs_complete_and_lists_recent_runs(
     tmp_path: Path,
 ) -> None:

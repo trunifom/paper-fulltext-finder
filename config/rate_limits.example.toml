@@ -75,6 +75,7 @@ note = "Seit Nov. 2026 max. 30 req/min."
 [domains."inspirehep.net"]
 requests_per_second = 1.0
 max_parallel = 1
+minimum_cooldown_s = 5.0
 note = "Bei HTTP 429 mind. 5 s warten (geblockte Requests zaehlen gegen Quota)."
 
 [domains."ore.eu"]
@@ -120,6 +121,7 @@ note = "Konservative Drosselung fuer IEEE-Xplore-PDF-Downloads."
 [domains."web.archive.org"]
 requests_per_second = 0.7
 max_parallel = 1
+minimum_cooldown_s = 60.0
 note = "CDX max. 60/min (Ziel <=48/min). Ignorierte 429 fuehren zu IP-Ban (1h+, verdoppelnd)."
 
 [domains."academic.oup.com"]

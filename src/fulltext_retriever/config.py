@@ -54,6 +54,10 @@ _PROFILE_SECTION_MAP: dict[str, dict[str, str]] = {
         "enable_browser_fallback": "enable_browser_fallback",
         "unpaywall_snapshot_path": "unpaywall_snapshot_path",
         "request_timeout_s": "request_timeout_s",
+        "max_retries": "max_retries",
+        "retry_backoff_base_s": "retry_backoff_base_s",
+        "retry_backoff_max_s": "retry_backoff_max_s",
+        "rate_limit_fallback_delay_s": "rate_limit_fallback_delay_s",
         "negative_cache_ttl_days": "negative_cache_ttl_days",
         "max_concurrency": "max_concurrency",
         "max_version_candidates": "max_version_candidates",
@@ -80,6 +84,7 @@ class DomainRateLimit(BaseModel):
 
     requests_per_second: float = Field(gt=0)
     max_parallel: int = Field(default=1, ge=1)
+    minimum_cooldown_s: float = Field(default=0.0, ge=0)
 
 
 class Settings(BaseSettings):
@@ -134,6 +139,10 @@ class Settings(BaseSettings):
     check_pdf_with_pikepdf: bool = True
     copy_valid_to_zotero_staging: bool = True
     request_timeout_s: float = Field(default=30.0, gt=0)
+    max_retries: int = Field(default=1, ge=0, le=5)
+    retry_backoff_base_s: float = Field(default=1.0, gt=0)
+    retry_backoff_max_s: float = Field(default=30.0, gt=0)
+    rate_limit_fallback_delay_s: float = Field(default=5.0, gt=0)
     max_concurrency: int = Field(default=6, ge=1)
     negative_cache_ttl_days: int = Field(default=14, ge=0)
     max_version_candidates: int = Field(default=5, ge=1, le=100)

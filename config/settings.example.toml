@@ -44,6 +44,12 @@ enable_browser_fallback = false
 unpaywall_snapshot_path = ""
 # Timeout pro HTTP-Request in Sekunden
 request_timeout_s = 30.0
+# Zusätzliche Versuche bei temporären HTTP- und Netzwerkfehlern (0 bis 5)
+max_retries = 1
+retry_backoff_base_s = 1.0
+retry_backoff_max_s = 30.0
+# Mindestwartezeit nach HTTP 429 ohne Retry-After- oder Reset-Header
+rate_limit_fallback_delay_s = 5.0
 # Negativ-Cache-Dauer in Tagen, damit erfolglose DOIs nicht sofort erneut abgefragt werden
 negative_cache_ttl_days = 14
 # Maximale parallele Gesamt-Tasks (Domain-Limits greifen zusaetzlich pro Host)

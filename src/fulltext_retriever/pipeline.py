@@ -327,6 +327,7 @@ async def _download_pdf(
             candidate.url,
             headers=candidate.request_headers,
             params=candidate.request_params or None,
+            follow_redirects=True,
         ) as response:
             response.raise_for_status()
             with temp_path.open("wb") as output:
@@ -367,6 +368,7 @@ async def _download_xml(
             candidate.url,
             headers=candidate.request_headers,
             params=candidate.request_params or None,
+            follow_redirects=True,
         ) as response:
             response.raise_for_status()
             with temp_path.open("wb") as output:

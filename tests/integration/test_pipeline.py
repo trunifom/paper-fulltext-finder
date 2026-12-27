@@ -152,8 +152,9 @@ async def test_process_records_does_not_cache_provider_errors(tmp_path: Path) ->
         openalex = router.get(f"https://api.openalex.org/works/https://doi.org/{doi}").mock(
             return_value=httpx.Response(500)
         )
-        first = await process_records([_record(doi)], _settings(tmp_path))
-        second = await process_records([_record(doi)], _settings(tmp_path))
+        settings = _settings(tmp_path, max_retries=0)
+        first = await process_records([_record(doi)], settings)
+        second = await process_records([_record(doi)], settings)
 
     assert first[0].status == RetrievalStatus.ERROR
     assert second[0].status == RetrievalStatus.ERROR

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from collections import defaultdict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from time import monotonic
 
 
 class DomainRateLimiter:
@@ -28,6 +28,7 @@ class DomainRateLimiter:
         self._locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._semaphores: dict[str, asyncio.Semaphore] = {}
         self._last_call: dict[str, float] = {}
+        self._cooldown_until: dict[str, float] = {}
 
     @asynccontextmanager
     async def request_slot(self, host: str) -> AsyncIterator[None]:
@@ -50,10 +51,24 @@ class DomainRateLimiter:
         min_interval = 1.0 / rps
 
         async with self._locks[key]:
-            now = time.monotonic()
-            last = self._last_call.get(key)
-            if last is not None:
-                wait_s = min_interval - (now - last)
-                if wait_s > 0:
-                    await asyncio.sleep(wait_s)
-            self._last_call[key] = time.monotonic()
+            while True:
+                now = monotonic()
+                last = self._last_call.get(key)
+                next_rate_limit = last + min_interval if last is not None else now
+                cooldown_until = self._cooldown_until.get(key, now)
+                wait_s = max(next_rate_limit, cooldown_until) - now
+                if wait_s <= 0:
+                    self._last_call[key] = now
+                    return
+                await asyncio.sleep(wait_s)
+
+    def defer(self, host: str, delay_s: float) -> None:
+        """Prevent requests to a host until its server-provided cooldown expires."""
+        if delay_s <= 0:
+            return
+        key = host.lower()
+        cooldown_until = monotonic() + delay_s
+        self._cooldown_until[key] = max(
+            self._cooldown_until.get(key, 0.0),
+            cooldown_until,
+        )

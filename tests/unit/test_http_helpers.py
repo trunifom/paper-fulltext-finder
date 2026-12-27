@@ -17,6 +17,22 @@ from fulltext_retriever.http.headers import (
 from fulltext_retriever.http.rate_limiter import DomainRateLimiter
 
 
+def _install_fake_clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    current_time = [100.0]
+    delays: list[float] = []
+
+    async def fake_sleep(delay_s: float) -> None:
+        delays.append(delay_s)
+        current_time[0] += delay_s
+
+    monkeypatch.setattr(
+        "fulltext_retriever.http.rate_limiter.monotonic",
+        lambda: current_time[0],
+    )
+    monkeypatch.setattr("fulltext_retriever.http.rate_limiter.asyncio.sleep", fake_sleep)
+    return delays
+
+
 def test_retry_after_supports_seconds_http_date_and_epoch_reset() -> None:
     retry_at = datetime.now(UTC) + timedelta(seconds=10)
     date_delay = parse_retry_after_seconds({"Retry-After": format_datetime(retry_at)})
@@ -64,12 +80,25 @@ async def test_domain_rate_limiter_enforces_configured_parallel_limit() -> None:
         async with limiter.request_slot("api.example.org"):
             active += 1
             highest_active = max(highest_active, active)
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0.05)
             active -= 1
 
     await asyncio.gather(*(request() for _ in range(6)))
 
     assert highest_active == 2
+
+
+@pytest.mark.asyncio
+async def test_domain_rate_limiter_honors_deferred_server_cooldown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    delays = _install_fake_clock(monkeypatch)
+    limiter = DomainRateLimiter(default_rps=1000)
+    limiter.defer("api.example.org", 5.0)
+
+    await limiter.wait_turn("api.example.org")
+
+    assert delays == [5.0]
 
 
 @pytest.mark.asyncio
@@ -91,6 +120,7 @@ async def test_stream_strips_credentials_on_cross_origin_redirect(tmp_path: Path
         async with PoliteHttpClient(settings) as client, client.stream(
             "https://api.publisher.example/article.pdf",
             headers={"Accept": "application/pdf", "X-ELS-APIKey": "secret-key"},
+            follow_redirects=True,
         ) as response:
             content = await response.aread()
 
@@ -101,26 +131,129 @@ async def test_stream_strips_credentials_on_cross_origin_redirect(tmp_path: Path
 
 
 @pytest.mark.asyncio
+async def test_get_rate_limits_each_redirect_host_and_strips_credentials(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = Settings(
+        cache_db=tmp_path / "cache.sqlite",
+        pdf_dir=tmp_path / "pdf",
+        domain_rate_limits={
+            "api.example.org": {"requests_per_second": 1000},
+            "cdn.example.org": {"requests_per_second": 1000},
+        },
+        max_retries=0,
+    )
+    with respx.mock as router:
+        router.get("https://api.example.org/metadata").mock(
+            return_value=httpx.Response(
+                302,
+                headers={"Location": "https://cdn.example.org/metadata"},
+            )
+        )
+        cdn_route = router.get("https://cdn.example.org/metadata").mock(
+            return_value=httpx.Response(200, json={"ok": True})
+        )
+        async with PoliteHttpClient(settings) as client:
+            observed_hosts: list[str] = []
+            wait_turn = client._limiter.wait_turn
+
+            async def record_host(host: str) -> None:
+                observed_hosts.append(host)
+                await wait_turn(host)
+
+            monkeypatch.setattr(client._limiter, "wait_turn", record_host)
+            response = await client.get(
+                "https://api.example.org/metadata",
+                headers={"Authorization": "Bearer hidden"},
+                follow_redirects=True,
+            )
+
+    assert response.json() == {"ok": True}
+    assert observed_hosts == ["api.example.org", "cdn.example.org"]
+    assert "Authorization" not in cdn_route.calls[0].request.headers
+
+
+@pytest.mark.asyncio
+async def test_get_retries_transient_server_error_after_configured_cooldown(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    delays = _install_fake_clock(monkeypatch)
+    settings = Settings(
+        cache_db=tmp_path / "cache.sqlite",
+        pdf_dir=tmp_path / "pdf",
+        domain_rate_limits={"api.example.org": {"requests_per_second": 1000}},
+        max_retries=1,
+        retry_backoff_base_s=2.0,
+    )
+    with respx.mock as router:
+        route = router.get("https://api.example.org/works").mock(
+            side_effect=[
+                httpx.Response(503),
+                httpx.Response(200, json={"ok": True}),
+            ]
+        )
+        async with PoliteHttpClient(settings) as client:
+            response = await client.get("https://api.example.org/works")
+
+    assert response.json() == {"ok": True}
+    assert route.call_count == 2
+    assert delays == [2.0]
+
+
+@pytest.mark.asyncio
+async def test_get_defers_later_requests_after_http_429(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    delays = _install_fake_clock(monkeypatch)
+    settings = Settings(
+        cache_db=tmp_path / "cache.sqlite",
+        pdf_dir=tmp_path / "pdf",
+        domain_rate_limits={"api.example.org": {"requests_per_second": 1000}},
+        max_retries=0,
+        rate_limit_fallback_delay_s=7.0,
+    )
+    with respx.mock as router:
+        route = router.get("https://api.example.org/works").mock(
+            side_effect=[
+                httpx.Response(429, headers={"Retry-After": "3"}),
+                httpx.Response(200, json={"ok": True}),
+            ]
+        )
+        async with PoliteHttpClient(settings) as client:
+            with pytest.raises(RateLimitError) as exc_info:
+                await client.get("https://api.example.org/works")
+            response = await client.get("https://api.example.org/works")
+
+    assert exc_info.value.retry_after_s == 3.0
+    assert response.json() == {"ok": True}
+    assert route.call_count == 2
+    assert delays == [3.0]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("retry_after", "expected_delay"),
     [(None, 60.0), ("12", 60.0), ("120", 120.0)],
 )
 async def test_wayback_429_enforces_minimum_cooldown(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     retry_after: str | None,
     expected_delay: float,
 ) -> None:
     settings = Settings(
         cache_db=tmp_path / "cache.sqlite",
         pdf_dir=tmp_path / "pdf",
+        domain_rate_limits={
+            "web.archive.org": {
+                "requests_per_second": 100,
+                "minimum_cooldown_s": 60,
+            }
+        },
+        max_retries=0,
     )
-    delays: list[float] = []
-
-    async def fake_sleep(delay: float) -> None:
-        delays.append(delay)
-
-    monkeypatch.setattr("fulltext_retriever.http.client.asyncio.sleep", fake_sleep)
     headers = {"Retry-After": retry_after} if retry_after is not None else {}
     with respx.mock:
         respx.get("https://web.archive.org/cdx/search/cdx").mock(
@@ -131,4 +264,3 @@ async def test_wayback_429_enforces_minimum_cooldown(
                 await client.get("https://web.archive.org/cdx/search/cdx")
 
     assert exc_info.value.retry_after_s == expected_delay
-    assert delays == [expected_delay]

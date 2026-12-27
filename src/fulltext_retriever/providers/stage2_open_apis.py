@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ElementTree
-from urllib.parse import quote, urljoin, urlparse
+from urllib.parse import quote, urlencode, urljoin, urlparse
 
 from fulltext_retriever.config import Settings
 from fulltext_retriever.exceptions import ProviderNotConfiguredError
@@ -202,6 +202,24 @@ class EuropePmcChainProvider(BaseProvider):
         if matched_pmcid is None:
             return []
         license_hint = matching[0].get("license")
+        oai_params = urlencode(
+            {
+                "verb": "GetRecord",
+                "identifier": f"oai:pubmedcentral.nih.gov:{matched_pmcid}",
+                "metadataPrefix": "pmc",
+            }
+        )
+        efetch_params = {
+            "db": "pmc",
+            "id": f"PMC{matched_pmcid}",
+            "retmode": "xml",
+        }
+        if settings.ncbi_tool.strip():
+            efetch_params["tool"] = settings.ncbi_tool.strip()
+        if settings.contact_email.strip():
+            efetch_params["email"] = settings.contact_email.strip()
+        if settings.ncbi_api_key:
+            efetch_params["api_key"] = settings.ncbi_api_key
         return [
             RetrievalCandidate(
                 stage=self.stage,
@@ -229,6 +247,25 @@ class EuropePmcChainProvider(BaseProvider):
                 content_kind="xml",
                 license_hint=license_hint,
                 note="Europe PMC JATS full text for an explicitly open-access record",
+            ),
+            RetrievalCandidate(
+                stage=self.stage,
+                provider=self.name,
+                url=f"https://pmc.ncbi.nlm.nih.gov/api/oai/v1/mh/?{oai_params}",
+                content_kind="xml",
+                license_hint=license_hint,
+                note="PMC OAI-PMH mit lizenzrechtlich freigegebenem JATS-Volltext",
+            ),
+            RetrievalCandidate(
+                stage=self.stage,
+                provider=self.name,
+                url=(
+                    "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?"
+                    f"{urlencode(efetch_params)}"
+                ),
+                content_kind="xml",
+                license_hint=license_hint,
+                note="NCBI EFetch JATS-XML für bestätigten Open-Access-Treffer",
             ),
         ]
 

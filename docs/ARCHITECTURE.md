@@ -78,6 +78,11 @@ nicht durch einen Verbindungstest aufgerufen.
    nur explizit Open Access), arXiv (validierte ID ueber die offizielle Atom-API),
    Zenodo (exakter DOI und PDF-Datei). Europe PMC bietet nach exaktem DOI-/PMCID-
    und Open-Access-Abgleich PDF-Kandidaten sowie `fullTextXML` als JATS-Fallback.
+   Bei Ausfällen von Europe PMC folgen PMC OAI-PMH (`metadataPrefix=pmc`) und
+   NCBI EFetch. Beide werden nur fuer den zuvor exakt abgeglichenen und von
+   Europe PMC als Open Access bestaetigten PMCID angeboten. PMC-OAI-Anfragen
+   laufen seriell ueber den konfigurierten Host-Limiter; der HTTP-Client setzt
+   `Accept-Encoding: gzip, deflate`.
    Open Research Europe ist fuer einzelne
    OAI-PMH-IDs mit konfiguriertem `oai_openaire_jats`-Endpunkt verfuegbar; es findet
    kein ungezieltes Harvesting statt. API- und Dateiantworten werden im

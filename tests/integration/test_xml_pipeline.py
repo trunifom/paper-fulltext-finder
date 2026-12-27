@@ -10,6 +10,7 @@ from fulltext_retriever.http.client import PoliteHttpClient
 from fulltext_retriever.models import ReferenceRecord, RetrievalCandidate, RetrievalStatus
 from fulltext_retriever.pipeline import process_records
 from fulltext_retriever.providers.base import BaseProvider
+from fulltext_retriever.providers.stage2_open_apis import EuropePmcChainProvider
 
 _DOWNLOAD_URL = "https://repository.example.org/article.xml"
 _VALID_JATS = b'<article xmlns="http://jats.nlm.nih.gov"><body><p>Full text</p></body></article>'
@@ -79,6 +80,91 @@ async def test_pipeline_saves_and_caches_valid_xml(
     assert second.attempts[0].outcome == "cache_hit"
     assert download.call_count == 1
     assert not (tmp_path / "staging").exists()
+
+
+@pytest.mark.parametrize("fallback", ["pmc_oai", "ncbi_efetch"])
+async def test_europe_pmc_fulltext_outage_uses_legal_xml_fallbacks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fallback: str,
+) -> None:
+    monkeypatch.setattr(
+        "fulltext_retriever.pipeline.build_default_providers",
+        lambda _settings: [EuropePmcChainProvider()],
+    )
+    oai_url = (
+        "https://pmc.ncbi.nlm.nih.gov/api/oai/v1/mh/?verb=GetRecord"
+        "&identifier=oai%3Apubmedcentral.nih.gov%3A12345&metadataPrefix=pmc"
+    )
+    efetch_url = (
+        "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?"
+        "db=pmc&id=PMC12345&retmode=xml&tool=fulltext-retriever"
+    )
+    oai_response = (
+        httpx.Response(200, content=b"<OAI-PMH><GetRecord><record><metadata>")
+        if fallback == "ncbi_efetch"
+        else httpx.Response(
+            200,
+            content=(
+                b'<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/">'
+                b"<GetRecord><record><metadata><article><body>"
+                b"<p>Open full text</p></body></article></metadata></record></GetRecord>"
+                b"</OAI-PMH>"
+            ),
+        )
+    )
+
+    with respx.mock as router:
+        router.get("https://www.ebi.ac.uk/europepmc/webservices/rest/search").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "resultList": {
+                        "result": [
+                            {
+                                "doi": "10.1234/xml",
+                                "pmcid": "PMC12345",
+                                "isOpenAccess": "Y",
+                                "license": "cc-by",
+                            }
+                        ]
+                    }
+                },
+            )
+        )
+        router.get("https://europepmc.org/articles/PMC12345?pdf=render").mock(
+            return_value=httpx.Response(404)
+        )
+        router.get("https://pmc.ncbi.nlm.nih.gov/articles/PMC12345/pdf/").mock(
+            return_value=httpx.Response(404)
+        )
+        router.get("https://www.ebi.ac.uk/europepmc/webservices/rest/PMC12345/fullTextXML").mock(
+            return_value=httpx.Response(500)
+        )
+        oai_download = router.get(oai_url).mock(return_value=oai_response)
+        efetch_download = router.get(efetch_url).mock(
+            return_value=httpx.Response(
+                200,
+                content=(
+                    b"<pmc-articleset><article><body><p>Open full text</p></body>"
+                    b"</article></pmc-articleset>"
+                ),
+            )
+        )
+
+        result = (
+            await process_records(
+                [ReferenceRecord(source_file="input.ris", doi="10.1234/xml")],
+                _settings(tmp_path),
+            )
+        )[0]
+
+    assert result.status == RetrievalStatus.FOUND_XML
+    assert result.saved_path is not None
+    assert b"Open full text" in result.saved_path.read_bytes()
+    assert oai_download.call_count == 1
+    assert oai_download.calls.last.request.headers["Accept-Encoding"] == "gzip, deflate"
+    assert efetch_download.call_count == (1 if fallback == "ncbi_efetch" else 0)
 
 
 @pytest.mark.parametrize(

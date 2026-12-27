@@ -149,9 +149,51 @@ async def test_europe_pmc_returns_only_exact_open_access_pmc_record(
         "https://europepmc.org/articles/PMC12345?pdf=render",
         "https://pmc.ncbi.nlm.nih.gov/articles/PMC12345/pdf/",
         "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC12345/fullTextXML",
+        (
+            "https://pmc.ncbi.nlm.nih.gov/api/oai/v1/mh/?verb=GetRecord"
+            "&identifier=oai%3Apubmedcentral.nih.gov%3A12345&metadataPrefix=pmc"
+        ),
+        (
+            "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?"
+            "db=pmc&id=PMC12345&retmode=xml&tool=fulltext-retriever"
+        ),
     ]
-    assert candidates[-1].content_kind == "xml"
+    assert all(candidate.content_kind == "xml" for candidate in candidates[2:])
     assert all(candidate.license_hint == "cc-by" for candidate in candidates)
+
+
+@pytest.mark.asyncio
+async def test_europe_pmc_efetch_candidate_uses_configured_ncbi_details(
+    tmp_path: Path,
+) -> None:
+    settings = _settings(
+        tmp_path,
+        ncbi_api_key="ncbi-test-key",
+        contact_email="reader@example.org",
+    )
+    with respx.mock:
+        respx.get("https://www.ebi.ac.uk/europepmc/webservices/rest/search").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "resultList": {
+                        "result": [
+                            {
+                                "doi": "10.1000/example",
+                                "pmcid": "PMC12345",
+                                "isOpenAccess": "Y",
+                            }
+                        ]
+                    }
+                },
+            )
+        )
+        async with PoliteHttpClient(settings) as client:
+            candidates = await EuropePmcChainProvider().find_candidates(_record(), client, settings)
+
+    efetch_url = candidates[-1].url
+    assert "api_key=ncbi-test-key" in efetch_url
+    assert "email=reader%40example.org" in efetch_url
 
 
 @pytest.mark.asyncio

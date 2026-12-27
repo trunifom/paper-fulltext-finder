@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from fulltext_retriever.config import Settings
+from fulltext_retriever.config import Settings, write_settings_profile
 from fulltext_retriever.exceptions import ConfigurationError
 
 
@@ -82,3 +82,49 @@ def test_invalid_domain_rate_limit_raises_configuration_error(tmp_path: Path) ->
 
     with pytest.raises(ConfigurationError, match="Rate-Limit-Profil"):
         Settings.from_profile(None, rate_limits)
+
+
+def test_settings_profile_writer_excludes_secrets_by_default(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CONTACT_EMAIL", "")
+    settings = Settings(
+        contact_email="reader@example.org",
+        openalex_api_key="test-secret",
+        enabled_stages=[1, 2],
+        cache_db=tmp_path / "cache.sqlite",
+    )
+    profile = tmp_path / "profiles" / "shareable.toml"
+
+    write_settings_profile(profile, settings)
+
+    contents = profile.read_text(encoding="utf-8")
+    assert "[api_keys]" not in contents
+    assert "test-secret" not in contents
+    assert "allow_shadow_libraries = false" in contents
+    assert "allow_paywall_bypass_services = false" in contents
+    assert "respect_publisher_bulk_bans = true" in contents
+    loaded = Settings.from_profile(profile, rate_limits_path=None)
+    assert loaded.contact_email == "reader@example.org"
+    assert loaded.enabled_stages == [1, 2]
+    assert loaded.cache_db == tmp_path / "cache.sqlite"
+
+
+def test_settings_profile_writer_can_include_keys_and_rejects_invalid_values(
+    tmp_path: Path,
+) -> None:
+    settings = Settings(openalex_api_key="test-secret")
+    profile = tmp_path / "settings.toml"
+
+    write_settings_profile(profile, settings, include_api_keys=True)
+
+    assert 'openalex_api_key = "test-secret"' in profile.read_text(encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="ungültige Werte"):
+        write_settings_profile(profile, settings, {"negative_cache_ttl_days": -1})
+    with pytest.raises(ConfigurationError, match="Dateiendung .toml"):
+        write_settings_profile(tmp_path / "settings.txt", settings)
+    with pytest.raises(ConfigurationError, match="ungültige Werte"):
+        write_settings_profile(profile, settings, {"request_timeout_s": 0})
+    with pytest.raises(ConfigurationError, match="ungültige Werte"):
+        write_settings_profile(profile, settings, {"max_concurrency": 0})

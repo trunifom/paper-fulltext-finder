@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from fulltext_retriever.config import Settings, write_settings_profile
 from fulltext_retriever.exceptions import InputParseError
 from fulltext_retriever.gui.service import parse_uploaded_references
 
@@ -59,3 +60,47 @@ def test_streamlit_app_runs_dry_run_and_exports(
     assert (tmp_path / "reports" / "latest_report.json").is_file()
     assert (tmp_path / "reports" / "latest_report.csv").is_file()
     assert (tmp_path / "reports" / "latest_follow_up.csv").is_file()
+
+
+def test_settings_panel_saves_profile_without_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("CACHE_DB", str(tmp_path / "cache.sqlite"))
+    monkeypatch.setenv("OPENALEX_API_KEY", "existing-test-secret")
+    monkeypatch.setenv("CONTACT_EMAIL", "environment@example.org")
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30)
+    app.session_state["settings_profile_path"] = str(tmp_path / "settings.toml")
+    app.session_state["settings_panel"] = True
+    app.run()
+    assert not app.exception
+    assert app.text_input(key="settings_0_openalex_api_key").value == ""
+
+    app.text_input(key="settings_0_contact_email").set_value("profile@example.org")
+    app.text_input(key="settings_0_openalex_api_key").set_value("new-test-secret")
+    app.form_submit_button(key="profile_save_0").click().run(timeout=30)
+
+    profile = tmp_path / "settings.toml"
+    assert not app.exception
+    assert profile.is_file()
+    contents = profile.read_text(encoding="utf-8")
+    assert 'contact_email = "profile@example.org"' in contents
+    assert "[api_keys]" not in contents
+    assert "existing-test-secret" not in contents
+    assert "new-test-secret" not in contents
+    assert app.text_input(key="settings_1_contact_email").value == "environment@example.org"
+
+    loaded_profile = tmp_path / "loaded-profile.toml"
+    write_settings_profile(
+        loaded_profile,
+        Settings(user_agent_app="profile-loaded/1.0", cache_db=tmp_path / "cache.sqlite"),
+    )
+    app.text_input(key="profile_load_path_1").set_value(str(loaded_profile))
+    app.form_submit_button(key="profile_load_1").click().run(timeout=30)
+    assert not app.exception
+    assert app.text_input(key="settings_2_user_agent_app").value == "profile-loaded/1.0"
+
+    app.text_input(key="profile_load_path_2").set_value(str(tmp_path / "missing.toml"))
+    app.form_submit_button(key="profile_load_2").click().run(timeout=30)
+    assert not app.exception
+    assert any("nicht gefunden" in error.value for error in app.error)

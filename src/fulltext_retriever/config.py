@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import tomllib
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from pydantic import BaseModel, Field
 from pydantic import ValidationError as PydanticValidationError
@@ -66,6 +69,7 @@ _PROFILE_SECTION_MAP: dict[str, dict[str, str]] = {
         "respect_publisher_bulk_bans": "respect_publisher_bulk_bans",
     },
 }
+PROFILE_SECRET_FIELDS = tuple(_PROFILE_SECTION_MAP["api_keys"].values())
 
 
 class DomainRateLimit(BaseModel):
@@ -126,8 +130,8 @@ class Settings(BaseSettings):
     min_pdf_bytes: int = Field(default=2048, ge=1)
     check_pdf_with_pikepdf: bool = True
     copy_valid_to_zotero_staging: bool = True
-    request_timeout_s: float = 30.0
-    max_concurrency: int = 6
+    request_timeout_s: float = Field(default=30.0, gt=0)
+    max_concurrency: int = Field(default=6, ge=1)
     negative_cache_ttl_days: int = Field(default=14, ge=0)
     max_version_candidates: int = Field(default=5, ge=1, le=100)
     max_wayback_candidates: int = Field(default=5, ge=1, le=50)
@@ -228,3 +232,65 @@ def _flatten_profile(profile: dict[str, Any]) -> dict[str, Any]:
                 value = None
             values[field_name] = value
     return values
+
+
+def write_settings_profile(
+    profile_path: Path,
+    settings: Settings,
+    overrides: Mapping[str, object] | None = None,
+    include_api_keys: bool = False,
+) -> Path:
+    """Validate and atomically write a TOML settings profile."""
+    if profile_path.suffix.casefold() != ".toml":
+        raise ConfigurationError("Das Einstellungsprofil muss die Dateiendung .toml haben.")
+
+    values = settings.model_dump()
+    if overrides:
+        values.update(overrides)
+    try:
+        validated = Settings.model_validate(values)
+    except PydanticValidationError as exc:
+        raise ConfigurationError(
+            "Die Einstellungen enthalten ungültige Werte und wurden nicht gespeichert."
+        ) from exc
+
+    sections: list[str] = []
+    for section, keys in _PROFILE_SECTION_MAP.items():
+        if section == "api_keys" and not include_api_keys:
+            continue
+        lines = [f"[{section}]"]
+        for key, field_name in keys.items():
+            value = getattr(validated, field_name)
+            if section == "compliance":
+                value = {
+                    "allow_shadow_libraries": False,
+                    "allow_paywall_bypass_services": False,
+                    "respect_publisher_bulk_bans": True,
+                }[field_name]
+            if value is not None:
+                lines.append(f"{key} = {_toml_value(value)}")
+        sections.append("\n".join(lines))
+
+    content = "\n\n".join(sections) + "\n"
+    profile_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = profile_path.with_name(f".{profile_path.name}.{uuid4().hex}.tmp")
+    try:
+        temporary_path.write_text(content, encoding="utf-8", newline="\n")
+        temporary_path.replace(profile_path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+    return profile_path
+
+
+def _toml_value(value: object) -> str:
+    if isinstance(value, Path):
+        value = str(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, list):
+        return f"[{', '.join(_toml_value(item) for item in value)}]"
+    raise ConfigurationError(f"Der TOML-Werttyp {type(value).__name__} wird nicht unterstützt.")

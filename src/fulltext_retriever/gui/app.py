@@ -11,7 +11,11 @@ import aiosqlite
 import streamlit as st
 
 from fulltext_retriever.cache.run_store import RetrievalRunStore
-from fulltext_retriever.config import Settings
+from fulltext_retriever.config import (
+    PROFILE_SECRET_FIELDS,
+    Settings,
+    write_settings_profile,
+)
 from fulltext_retriever.exceptions import ConfigurationError, InputParseError
 from fulltext_retriever.export.report_writer import (
     csv_report_content,
@@ -47,8 +51,11 @@ st.set_page_config(page_title="Volltexte suchen", page_icon=":material/library_b
 st.title("Volltexte suchen")
 st.caption("Legale Suche nach Open-Access-Volltexten für Zotero.")
 
+st.session_state.setdefault("settings_profile_path", "config/settings.toml")
+st.session_state.setdefault("settings_form_generation", 0)
+
 try:
-    settings = Settings.from_profile()
+    settings = Settings.from_profile(Path(st.session_state["settings_profile_path"]))
 except ConfigurationError as exc:
     st.error(str(exc), title="Einstellungen konnten nicht geladen werden")
     st.stop()
@@ -75,6 +82,319 @@ except (OSError, aiosqlite.Error) as exc:
         title="Speicher nicht verfügbar",
     )
     st.stop()
+
+
+def _render_settings_panel(settings: Settings) -> None:
+    generation = st.session_state["settings_form_generation"]
+    panel = st.expander(
+        "Einstellungen und Profile",
+        key="settings_panel",
+        icon=":material/settings:",
+        on_change="rerun",
+    )
+    if not panel.open:
+        return
+
+    with panel:
+        profile_path = str(st.session_state["settings_profile_path"])
+        st.caption(
+            "Umgebungsvariablen und .env haben Vorrang vor Profilwerten. "
+            "Änderungen werden nach dem Speichern neu geladen."
+        )
+
+        with st.form(key=f"profile_load_form_{generation}"):
+            load_path = st.text_input(
+                "TOML-Profil laden",
+                value=profile_path,
+                key=f"profile_load_path_{generation}",
+            )
+            load_submitted = st.form_submit_button(
+                "Profil laden",
+                key=f"profile_load_{generation}",
+                icon=":material/folder_open:",
+            )
+
+        if load_submitted:
+            if not load_path.strip():
+                st.error("Bitte einen Pfad zu einer TOML-Datei angeben.")
+            else:
+                selected_path = Path(load_path)
+                if not selected_path.is_file():
+                    st.error(
+                        "Die angegebene TOML-Profildatei wurde nicht gefunden.",
+                        title="Profil konnte nicht geladen werden",
+                    )
+                    return
+                try:
+                    Settings.from_profile(selected_path)
+                except ConfigurationError as exc:
+                    st.error(str(exc), title="Profil konnte nicht geladen werden")
+                else:
+                    st.session_state["settings_profile_path"] = load_path
+                    st.session_state["settings_form_generation"] = generation + 1
+                    st.session_state["settings_profile_notice"] = (
+                        "Das Profil wurde geladen. Umgebungsvariablen und .env bleiben vorrangig."
+                    )
+                    st.rerun()
+
+        if st.session_state.get("settings_profile_notice"):
+            st.success(st.session_state["settings_profile_notice"])
+
+        st.info(
+            "Schattenbibliotheken und Paywall-Umgehung sind dauerhaft gesperrt. "
+            "Domain-Rate-Limits werden separat in config/rate_limits.toml verwaltet."
+        )
+        with st.form(key=f"profile_save_form_{generation}"):
+            save_path = st.text_input(
+                "TOML-Profil speichern unter",
+                value=profile_path,
+                key=f"profile_save_path_{generation}",
+            )
+
+            st.subheader("Allgemein")
+            general_left, general_right = st.columns(2)
+            with general_left:
+                contact_email = st.text_input(
+                    "Kontakt-E-Mail",
+                    value=settings.contact_email,
+                    key=f"settings_{generation}_contact_email",
+                )
+            with general_right:
+                user_agent_app = st.text_input(
+                    "Anwendungsname für HTTP-Anfragen",
+                    value=settings.user_agent_app,
+                    key=f"settings_{generation}_user_agent_app",
+                )
+            log_levels = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+            current_log_level = settings.log_level if settings.log_level in log_levels else "INFO"
+            log_level = st.selectbox(
+                "Protokollierungsstufe",
+                options=log_levels,
+                index=log_levels.index(current_log_level),
+                key=f"settings_{generation}_log_level",
+            )
+
+            st.subheader("API-Schlüssel")
+            st.caption(
+                "Schlüssel werden nicht angezeigt. Leere Eingaben behalten vorhandene Werte bei. "
+                "Das Mitspeichern im Profil ist standardmäßig ausgeschaltet."
+            )
+            secret_labels = {
+                "openalex_api_key": "OpenAlex API-Key",
+                "core_api_key": "CORE API-Key",
+                "ncbi_api_key": "NCBI API-Key",
+                "zenodo_api_token": "Zenodo API-Token",
+                "semantic_scholar_api_key": "Semantic Scholar API-Key",
+                "openaire_access_token": "OpenAIRE Access Token",
+                "nasa_ads_token": "NASA ADS Token",
+                "elsevier_api_key": "Elsevier API-Key",
+                "elsevier_insttoken": "Elsevier Institutionstoken",
+                "wiley_tdm_token": "Wiley TDM-Token",
+                "springer_meta_api_key": "Springer Metadaten-API-Key",
+                "springer_oa_api_key": "Springer OA-API-Key",
+                "springer_fulltext_api_key": "Springer Volltext-API-Key",
+                "ieee_api_key": "IEEE API-Key",
+            }
+            secret_values: dict[str, str] = {}
+            secret_columns = st.columns(2)
+            for index, field_name in enumerate(PROFILE_SECRET_FIELDS):
+                column = secret_columns[index % 2]
+                existing_value = getattr(settings, field_name)
+                with column:
+                    secret_values[field_name] = st.text_input(
+                        secret_labels[field_name],
+                        type="password",
+                        key=f"settings_{generation}_{field_name}",
+                        help=(
+                            "Bereits hinterlegt." if existing_value else "Noch nicht hinterlegt."
+                        ),
+                    )
+
+            include_api_keys = st.checkbox(
+                "API-Schlüssel ausdrücklich im TOML-Profil speichern",
+                value=False,
+                key=f"settings_{generation}_include_api_keys",
+            )
+
+            st.subheader("Speicherorte")
+            path_fields = {
+                "cache_db": ("SQLite-Cache", settings.cache_db),
+                "pdf_dir": ("PDF-Ordner", settings.pdf_dir),
+                "xml_dir": ("XML-Ordner", settings.xml_dir),
+                "quarantine_dir": ("Quarantäne-Ordner", settings.quarantine_dir),
+                "staging_zotero_dir": ("Zotero-Staging-Ordner", settings.staging_zotero_dir),
+                "reports_dir": ("Berichtsordner", settings.reports_dir),
+                "log_dir": ("Protokollordner", settings.log_dir),
+            }
+            path_values: dict[str, str] = {}
+            for field_name, (label, current_path) in path_fields.items():
+                path_values[field_name] = st.text_input(
+                    label,
+                    value=str(current_path),
+                    key=f"settings_{generation}_{field_name}",
+                )
+
+            st.subheader("Abruf und Kaskade")
+            enabled_stages = st.multiselect(
+                "Aktive Kaskadenstufen",
+                options=list(range(1, 8)),
+                default=sorted(settings.enabled_stages),
+                key=f"settings_{generation}_enabled_stages",
+                help="Stufe 6 bleibt ein ausdrückliches Opt-in.",
+            )
+            enable_browser_fallback = st.checkbox(
+                "Optionalen Browser-Fallback aktivieren",
+                value=settings.enable_browser_fallback,
+                key=f"settings_{generation}_enable_browser_fallback",
+            )
+            timeout = st.number_input(
+                "HTTP-Timeout in Sekunden",
+                value=settings.request_timeout_s,
+                min_value=0.0,
+                step=1.0,
+                key=f"settings_{generation}_request_timeout_s",
+            )
+            negative_cache_ttl = st.number_input(
+                "Negativ-Cache-TTL in Tagen",
+                value=settings.negative_cache_ttl_days,
+                min_value=0,
+                step=1,
+                key=f"settings_{generation}_negative_cache_ttl_days",
+            )
+            max_concurrency = st.number_input(
+                "Maximale parallele Anfragen",
+                value=settings.max_concurrency,
+                min_value=1,
+                step=1,
+                key=f"settings_{generation}_max_concurrency",
+            )
+            max_version_candidates = st.number_input(
+                "Maximale Versionskandidaten",
+                value=settings.max_version_candidates,
+                min_value=1,
+                max_value=100,
+                step=1,
+                key=f"settings_{generation}_max_version_candidates",
+            )
+            max_wayback_candidates = st.number_input(
+                "Maximale Wayback-Kandidaten",
+                value=settings.max_wayback_candidates,
+                min_value=1,
+                max_value=50,
+                step=1,
+                key=f"settings_{generation}_max_wayback_candidates",
+            )
+            snapshot_path = st.text_input(
+                "Lokaler Unpaywall-Snapshot",
+                value=str(settings.unpaywall_snapshot_path or ""),
+                key=f"settings_{generation}_unpaywall_snapshot_path",
+            )
+            oai_endpoint = st.text_input(
+                "Open Research Europe OAI-Endpunkt",
+                value=settings.open_research_europe_oai_endpoint or "",
+                key=f"settings_{generation}_open_research_europe_oai_endpoint",
+            )
+            allowed_domains = st.text_area(
+                "Erlaubte Wayback-Domains (kommagetrennt)",
+                value=", ".join(settings.wayback_allowed_domains),
+                key=f"settings_{generation}_wayback_allowed_domains",
+            )
+
+            st.subheader("Validierung und Zotero")
+            min_pdf_bytes = st.number_input(
+                "Mindestgröße einer PDF in Bytes",
+                value=settings.min_pdf_bytes,
+                min_value=1,
+                step=1024,
+                key=f"settings_{generation}_min_pdf_bytes",
+            )
+            check_pdf_with_pikepdf = st.checkbox(
+                "PDF-Dateien zusätzlich mit pikepdf prüfen",
+                value=settings.check_pdf_with_pikepdf,
+                key=f"settings_{generation}_check_pdf_with_pikepdf",
+            )
+            copy_valid_to_zotero_staging = st.checkbox(
+                "Validierte PDFs für Zotero bereitstellen",
+                value=settings.copy_valid_to_zotero_staging,
+                key=f"settings_{generation}_copy_valid_to_zotero_staging",
+            )
+
+            save_submitted = st.form_submit_button(
+                "Profil speichern",
+                type="primary",
+                key=f"profile_save_{generation}",
+                icon=":material/save:",
+            )
+
+        if st.button(
+            "Nicht gespeicherte Änderungen zurücksetzen",
+            key=f"profile_reset_{generation}",
+            icon=":material/restart_alt:",
+            help="Setzt nur das Formular auf das geladene Profil zurück.",
+        ):
+            st.session_state["settings_form_generation"] = generation + 1
+            st.session_state["settings_profile_notice"] = (
+                "Nicht gespeicherte Formularänderungen wurden zurückgesetzt."
+            )
+            st.rerun()
+
+        if save_submitted:
+            overrides: dict[str, object] = {
+                "contact_email": contact_email,
+                "user_agent_app": user_agent_app,
+                "log_level": log_level,
+                "enabled_stages": enabled_stages,
+                "enable_browser_fallback": enable_browser_fallback,
+                "request_timeout_s": timeout,
+                "negative_cache_ttl_days": negative_cache_ttl,
+                "max_concurrency": max_concurrency,
+                "max_version_candidates": max_version_candidates,
+                "max_wayback_candidates": max_wayback_candidates,
+                "unpaywall_snapshot_path": (Path(snapshot_path) if snapshot_path.strip() else None),
+                "open_research_europe_oai_endpoint": oai_endpoint.strip() or None,
+                "wayback_allowed_domains": [
+                    domain.strip() for domain in allowed_domains.split(",") if domain.strip()
+                ],
+                "min_pdf_bytes": min_pdf_bytes,
+                "check_pdf_with_pikepdf": check_pdf_with_pikepdf,
+                "copy_valid_to_zotero_staging": copy_valid_to_zotero_staging,
+            }
+            overrides.update(
+                {
+                    field_name: secret
+                    for field_name, secret in secret_values.items()
+                    if secret and include_api_keys
+                }
+            )
+            overrides.update(
+                {field_name: path for field_name, path in path_values.items() if path.strip()}
+            )
+            if not save_path.strip():
+                st.error("Bitte einen Pfad für das TOML-Profil angeben.")
+                return
+            try:
+                write_settings_profile(
+                    Path(save_path),
+                    settings,
+                    overrides=overrides,
+                    include_api_keys=include_api_keys,
+                )
+            except (ConfigurationError, OSError) as exc:
+                logger.error("Profil konnte nicht gespeichert werden (%s).", type(exc).__name__)
+                st.error(
+                    f"Profil konnte nicht gespeichert werden ({type(exc).__name__}).",
+                    title="Speichern fehlgeschlagen",
+                )
+            else:
+                st.session_state["settings_profile_path"] = save_path
+                st.session_state["settings_form_generation"] = generation + 1
+                st.session_state["settings_profile_notice"] = (
+                    "Das Profil wurde gespeichert und neu geladen."
+                )
+                st.rerun()
+
+
+_render_settings_panel(settings)
 
 uploaded_files = st.file_uploader(
     "Literaturlisten hochladen",

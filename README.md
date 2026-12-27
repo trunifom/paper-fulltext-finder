@@ -47,6 +47,10 @@ streamlit run src/fulltext_retriever/gui/app.py
 
 Sie akzeptiert CSV-, RIS- und BibTeX-Dateien. Ein Probelauf ist vorausgewählt;
 API-Abfragen und PDF-Downloads beginnen erst nach dem Deaktivieren dieser Option.
+Im Bereich „Einstellungen und Profile“ lassen sich TOML-Profile laden und
+speichern; nicht gespeicherte Formularänderungen lassen sich zurücksetzen.
+API-Schlüssel werden maskiert und standardmäßig nicht in Profile geschrieben;
+`.env` und Umgebungsvariablen überschreiben weiterhin Profilwerte.
 
 Berichte werden als `latest_report.json`, `latest_report.csv` und
 `latest_follow_up.csv` im konfigurierten Berichtsordner abgelegt. Validierte PDFs

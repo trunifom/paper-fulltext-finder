@@ -23,9 +23,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-browser = [
-  "patchright>=1.45",
-]
 # Hinweis: PyMuPDF ist AGPL- oder kommerziell lizenziert und NICHT thread-sicher (Multiprocessing nutzen).
 pdf-extra = [
   "pymupdf>=1.24",

@@ -177,6 +177,24 @@ class Settings(BaseSettings):
             raise ValueError(f"Unbekannte Provider: {', '.join(unknown_names)}.")
         return names
 
+    @field_validator("enabled_stages")
+    @classmethod
+    def reject_unimplemented_browser_stage(cls, stages: list[int]) -> list[int]:
+        if 6 in stages:
+            raise ValueError(
+                "Stufe 6 ist noch nicht implementiert und kann nicht aktiviert werden."
+            )
+        return stages
+
+    @field_validator("enable_browser_fallback")
+    @classmethod
+    def reject_unimplemented_browser_fallback(cls, enabled: bool) -> bool:
+        if enabled:
+            raise ValueError(
+                "Der Browser-Fallback der Stufe 6 ist noch nicht implementiert."
+            )
+        return enabled
+
     def build_user_agent(self) -> str:
         return f"{self.user_agent_app} (mailto:{self.contact_email})"
 

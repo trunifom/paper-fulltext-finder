@@ -51,6 +51,15 @@ _STATUS_LABELS = {
     RetrievalRunStatus.COMPLETED: "Abgeschlossen",
     RetrievalRunStatus.FAILED: "Fehlgeschlagen",
 }
+_RESULT_STATUS_LABELS = {
+    RetrievalStatus.PENDING: "Ausstehend",
+    RetrievalStatus.FOUND_PDF: "PDF gefunden",
+    RetrievalStatus.FOUND_XML: "XML gefunden",
+    RetrievalStatus.NOT_FOUND: "Nicht gefunden",
+    RetrievalStatus.FAILED_VALIDATION: "Validierung fehlgeschlagen",
+    RetrievalStatus.SKIPPED_COMPLIANCE: "Aus Compliance-Gründen übersprungen",
+    RetrievalStatus.ERROR: "Fehler",
+}
 
 st.set_page_config(page_title="Volltexte suchen", page_icon=":material/library_books:")
 st.title("Volltexte suchen")
@@ -149,6 +158,10 @@ def _render_settings_panel(settings: Settings) -> None:
             "Schattenbibliotheken und Paywall-Umgehung sind dauerhaft gesperrt. "
             "Domain-Rate-Limits werden separat in config/rate_limits.toml verwaltet."
         )
+        st.warning(
+            "Stufe 6 (Browser-Fallback) ist noch nicht implementiert und kann nicht aktiviert "
+            "werden. Die übrigen Stufen arbeiten unabhängig davon."
+        )
         with st.form(key=f"profile_save_form_{generation}"):
             save_path = st.text_input(
                 "TOML-Profil speichern unter",
@@ -242,10 +255,10 @@ def _render_settings_panel(settings: Settings) -> None:
             st.subheader("Abruf und Kaskade")
             enabled_stages = st.multiselect(
                 "Aktive Kaskadenstufen",
-                options=list(range(1, 8)),
+                options=[1, 2, 3, 4, 5, 7],
                 default=sorted(settings.enabled_stages),
                 key=f"settings_{generation}_enabled_stages",
-                help="Stufe 6 bleibt ein ausdrückliches Opt-in.",
+                help="Stufe 6 ist noch nicht verfügbar.",
             )
             provider_order = st.multiselect(
                 "Provider-Reihenfolge innerhalb einer Stufe",
@@ -265,17 +278,41 @@ def _render_settings_panel(settings: Settings) -> None:
                 format_func=lambda name: PROVIDER_LABELS[name],
                 key=f"settings_{generation}_disabled_providers",
             )
-            enable_browser_fallback = st.checkbox(
-                "Optionalen Browser-Fallback aktivieren",
-                value=settings.enable_browser_fallback,
-                key=f"settings_{generation}_enable_browser_fallback",
-            )
             timeout = st.number_input(
                 "HTTP-Timeout in Sekunden",
                 value=settings.request_timeout_s,
                 min_value=0.0,
                 step=1.0,
                 key=f"settings_{generation}_request_timeout_s",
+            )
+            max_retries = st.number_input(
+                "Zusätzliche Wiederholungen bei temporären Fehlern",
+                value=settings.max_retries,
+                min_value=0,
+                max_value=5,
+                step=1,
+                key=f"settings_{generation}_max_retries",
+            )
+            retry_backoff_base_s = st.number_input(
+                "Erste Backoff-Wartezeit in Sekunden",
+                value=settings.retry_backoff_base_s,
+                min_value=0.01,
+                step=0.5,
+                key=f"settings_{generation}_retry_backoff_base_s",
+            )
+            retry_backoff_max_s = st.number_input(
+                "Maximale Backoff-Wartezeit in Sekunden",
+                value=settings.retry_backoff_max_s,
+                min_value=0.01,
+                step=1.0,
+                key=f"settings_{generation}_retry_backoff_max_s",
+            )
+            rate_limit_fallback_delay_s = st.number_input(
+                "Mindestwartezeit ohne Retry-After in Sekunden",
+                value=settings.rate_limit_fallback_delay_s,
+                min_value=0.01,
+                step=1.0,
+                key=f"settings_{generation}_rate_limit_fallback_delay_s",
             )
             negative_cache_ttl = st.number_input(
                 "Negativ-Cache-TTL in Tagen",
@@ -369,8 +406,12 @@ def _render_settings_panel(settings: Settings) -> None:
                 "enabled_stages": enabled_stages,
                 "provider_order": provider_order,
                 "disabled_providers": disabled_providers,
-                "enable_browser_fallback": enable_browser_fallback,
+                "enable_browser_fallback": False,
                 "request_timeout_s": timeout,
+                "max_retries": max_retries,
+                "retry_backoff_base_s": retry_backoff_base_s,
+                "retry_backoff_max_s": retry_backoff_max_s,
+                "rate_limit_fallback_delay_s": rate_limit_fallback_delay_s,
                 "negative_cache_ttl_days": negative_cache_ttl,
                 "max_concurrency": max_concurrency,
                 "max_version_candidates": max_version_candidates,
@@ -671,17 +712,43 @@ def render_selected_run() -> None:
             {
                 "DOI": result.record.doi or "Keine DOI",
                 "Titel": result.record.title or "",
-                "Status": result.status.value,
+                "Status": _RESULT_STATUS_LABELS[result.status],
                 "Anbieter": result.winning_provider or "",
                 "Datei": str(result.saved_path) if result.saved_path else "",
             }
             for result in results
         ]
-        st.dataframe(
-            result_rows,
-            hide_index=True,
-            alt="Ergebnisse mit DOI, Status, Anbieter und gespeichertem Dateipfad",
+        selected_statuses = st.multiselect(
+            "Nach Status filtern",
+            options=list(_RESULT_STATUS_LABELS.values()),
+            default=list(_RESULT_STATUS_LABELS.values()),
+            key=f"result_status_filter_{run_id}",
         )
+        search_term = st.text_input(
+            "DOI oder Titel suchen",
+            type="search",
+            key=f"result_search_{run_id}",
+        )
+        normalized_search = search_term.casefold().strip()
+        filtered_rows = [
+            row
+            for row in result_rows
+            if row["Status"] in selected_statuses
+            and (
+                not normalized_search
+                or normalized_search in row["DOI"].casefold()
+                or normalized_search in row["Titel"].casefold()
+            )
+        ]
+        st.caption(f"{len(filtered_rows)} von {len(result_rows)} Einträgen werden angezeigt.")
+        if filtered_rows:
+            st.dataframe(
+                filtered_rows,
+                hide_index=True,
+                alt="Gefilterte Retrieval-Ergebnisse mit DOI, Status, Anbieter und Dateipfad",
+            )
+        else:
+            st.info("Keine Einträge entsprechen den ausgewählten Filtern.")
 
         count_columns = st.columns(4)
         pending_count = sum(result.status == RetrievalStatus.PENDING for result in results)
@@ -695,6 +762,42 @@ def render_selected_run() -> None:
         count_columns[1].metric("Nicht gefunden", not_found_count)
         count_columns[2].metric("Fehler", error_count)
         count_columns[3].metric("Ausstehend", pending_count)
+
+        attempts_panel = st.expander(
+            "Versuche und Fehlergründe",
+            key=f"attempt_details_{run_id}",
+            icon=":material/receipt_long:",
+            on_change="rerun",
+        )
+        if attempts_panel.open:
+            with attempts_panel:
+                selected_result_index = st.selectbox(
+                    "Literatureintrag auswählen",
+                    options=list(range(len(results))),
+                    format_func=lambda index: (
+                        results[index].record.doi
+                        or results[index].record.title
+                        or f"Eintrag {index + 1}"
+                    ),
+                    key=f"attempt_record_{run_id}",
+                )
+                selected_attempts = results[selected_result_index].attempts
+                if selected_attempts:
+                    st.dataframe(
+                        [
+                            {
+                                "Stufe": attempt.stage,
+                                "Provider": attempt.provider,
+                                "Ergebnis": attempt.outcome,
+                                "Hinweis": attempt.detail or "",
+                            }
+                            for attempt in selected_attempts
+                        ],
+                        hide_index=True,
+                        alt="Provider-Versuche und zugehörige Fehler- oder Trefferhinweise",
+                    )
+                else:
+                    st.info("Für diesen Eintrag liegen noch keine Provider-Versuche vor.")
 
         with st.container(horizontal=True):
             st.download_button(

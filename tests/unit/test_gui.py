@@ -59,6 +59,12 @@ def test_streamlit_app_runs_dry_run_and_exports(
     assert app.success
     assert app.metric[3].label == "Ausstehend"
     assert app.metric[3].value == "1"
+    run_id = app.session_state["active_run_id"]
+    app.multiselect(key=f"result_status_filter_{run_id}").set_value(["Ausstehend"]).run(
+        timeout=30
+    )
+    assert not app.exception
+    assert app.dataframe[-1].value["Status"].tolist() == ["Ausstehend"]
     assert (tmp_path / "reports" / "latest_report.json").is_file()
     assert (tmp_path / "reports" / "latest_report.csv").is_file()
     assert (tmp_path / "reports" / "latest_follow_up.csv").is_file()
@@ -77,6 +83,11 @@ def test_settings_panel_saves_profile_without_secrets(
     app.run()
     assert not app.exception
     assert app.text_input(key="settings_0_openalex_api_key").value == ""
+    assert app.number_input(key="settings_0_max_retries").value == 1
+    assert not any(
+        widget.key == "settings_0_enable_browser_fallback" for widget in app.checkbox
+    )
+    assert any("Stufe 6" in warning.value for warning in app.warning)
 
     app.text_input(key="settings_0_contact_email").set_value("profile@example.org")
     app.text_input(key="settings_0_openalex_api_key").set_value("new-test-secret")

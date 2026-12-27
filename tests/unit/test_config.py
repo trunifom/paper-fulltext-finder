@@ -66,6 +66,18 @@ def test_invalid_toml_settings_raise_configuration_error(
 
 
 @pytest.mark.parametrize(
+    "overrides",
+    [
+        {"enabled_stages": [6]},
+        {"enable_browser_fallback": True},
+    ],
+)
+def test_unimplemented_browser_fallback_cannot_be_enabled(overrides: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match="Stufe 6"):
+        Settings.model_validate(overrides)
+
+
+@pytest.mark.parametrize(
     ("field_name", "configured_names"),
     [
         ("provider_order", ["unknown_provider"]),

@@ -40,7 +40,7 @@ provider_order = [
 ]
 # Provider bei Bedarf gezielt deaktivieren.
 disabled_providers = []
-# Stufe 6 (persistenter Browser-Fallback) bewusst nur manuell aktivieren!
+# Stufe 6 (Browser-Fallback) ist noch nicht implementiert und bleibt deaktiviert.
 enable_browser_fallback = false
 # Lokaler Unpaywall-JSON-Lines-Snapshot (.jsonl oder .jsonl.gz; empfohlen ab > 100.000 DOIs/Tag)
 unpaywall_snapshot_path = ""

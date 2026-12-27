@@ -35,9 +35,12 @@ Umgebungsvariablen haben Vorrang.
 ## Optionale Extras
 
 - `pip install -e ".[gui]"` — Streamlit-Oberflaeche
-- `pip install -e ".[browser]"` — `patchright` fuer Stufe 6 (persistentes SSO-/EZproxy-Profil)
 - `pip install -e ".[pdf-extra]"` — `pymupdf` (Achtung: AGPL / kommerziell, nicht thread-sicher!)
 - `pip install -e ".[mcp]"` — `fastmcp` fuer optionale Agenten-Anbindung
+
+Stufe 6 (Browser-Fallback) ist noch nicht implementiert und kann nicht aktiviert
+werden. Die Oberfläche weist ausdrücklich darauf hin; alle übrigen Kaskadenstufen
+bleiben davon unberührt.
 
 Die Oberfläche startest du anschliessend mit:
 

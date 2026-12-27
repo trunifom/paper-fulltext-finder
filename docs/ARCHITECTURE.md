@@ -120,10 +120,10 @@ nicht durch einen Verbindungstest aufgerufen.
    werden vor einer Dateiannahme ausgewertet. Nur sichere HTTPS-Links mit `rel=item`
    und `type=application/pdf` werden als Kandidaten verwendet. Eine PDF-ausgehandelte
    HTTPS-Weiterleitung wird ebenfalls als Kandidat validiert.
-6. **Stufe 6 — Gedrosselter Browser-/Resolver-Fallback (`stage6_browser_fallback.py`)**
-   Persistentes Profil (`patchright` / `camoufox`) statt Cookie-Extraktion
-   (Chromes App-Bound Encryption v20 bricht naive Extraktoren).
-   Ziel-URLs via EZproxy-Praefix oder `libkey.io/libraries/{LibraryID}/openurl`.
+6. **Stufe 6 — Browser-/Resolver-Fallback (derzeit nicht verfügbar)**
+   `stage6_browser_fallback.py` ist ein Stub und wird nicht registriert. Die
+   Konfiguration weist eine Aktivierung ausdrücklich zurück, bis ein sicherer
+   persistenter Browser-Provider vollständig implementiert und getestet ist.
 7. **Stufe 7 — Archiv, Validierung & Human-in-the-Loop (`stage7_archive.py`)**
    Wayback-CDX wird ausschliesslich fuer HTTPS-URLs auf der konfigurierten
    `wayback_allowed_domains`-Allowlist abgefragt; nur exakte HTTP-200-PDF-Aufnahmen

@@ -219,6 +219,17 @@ class EuropePmcChainProvider(BaseProvider):
                 license_hint=license_hint,
                 note="PMC PDF fallback for a Europe PMC open-access record",
             ),
+            RetrievalCandidate(
+                stage=self.stage,
+                provider=self.name,
+                url=(
+                    "https://www.ebi.ac.uk/europepmc/webservices/rest/"
+                    f"PMC{matched_pmcid}/fullTextXML"
+                ),
+                content_kind="xml",
+                license_hint=license_hint,
+                note="Europe PMC JATS full text for an explicitly open-access record",
+            ),
         ]
 
 

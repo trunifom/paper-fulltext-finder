@@ -147,7 +147,9 @@ async def test_europe_pmc_returns_only_exact_open_access_pmc_record(
     assert [candidate.url for candidate in candidates] == [
         "https://europepmc.org/articles/PMC12345?pdf=render",
         "https://pmc.ncbi.nlm.nih.gov/articles/PMC12345/pdf/",
+        "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC12345/fullTextXML",
     ]
+    assert candidates[-1].content_kind == "xml"
     assert all(candidate.license_hint == "cc-by" for candidate in candidates)
 
 

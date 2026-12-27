@@ -2,16 +2,62 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from lxml import etree
 
 
+@dataclass(frozen=True)
+class XmlCheckResult:
+    valid: bool
+    reason: str
+
+
 def is_valid_xml(path: Path) -> bool:
-    if not path.is_file() or path.stat().st_size == 0:
-        return False
+    return validate_xml_file(path).valid
+
+
+def validate_xml_file(path: Path) -> XmlCheckResult:
+    if not path.is_file():
+        return XmlCheckResult(False, "XML-Datei existiert nicht.")
+    if path.stat().st_size == 0:
+        return XmlCheckResult(False, "XML-Datei ist leer.")
+
+    has_article = False
+    has_body_text = False
+    body_depth = 0
     try:
-        etree.parse(str(path))
-        return True
-    except etree.XMLSyntaxError:
-        return False
+        for event, element in etree.iterparse(
+            str(path),
+            events=("start", "end"),
+            resolve_entities=False,
+            no_network=True,
+            load_dtd=False,
+            huge_tree=False,
+        ):
+            local_name = element.tag.rsplit("}", 1)[-1].casefold()
+            if event == "start":
+                if local_name == "article":
+                    has_article = True
+                if local_name == "body":
+                    body_depth += 1
+            else:
+                if body_depth and (
+                    (element.text is not None and element.text.strip())
+                    or (element.tail is not None and element.tail.strip())
+                ):
+                    has_body_text = True
+                if local_name == "body":
+                    body_depth -= 1
+                element.clear()
+                while element.getprevious() is not None:
+                    del element.getparent()[0]
+    except (etree.XMLSyntaxError, OSError) as exc:
+        return XmlCheckResult(False, f"Ungueltiges XML: {type(exc).__name__}.")
+
+    if not has_article:
+        return XmlCheckResult(False, "XML enthaelt keinen JATS-Artikel.")
+    if not has_body_text:
+        return XmlCheckResult(False, "JATS-Artikel enthaelt keinen Volltext.")
+    return XmlCheckResult(True, "JATS-XML strukturell validiert.")

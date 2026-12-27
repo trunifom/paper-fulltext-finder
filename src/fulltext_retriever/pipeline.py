@@ -27,6 +27,7 @@ from fulltext_retriever.models import (
 )
 from fulltext_retriever.providers.registry import build_default_providers
 from fulltext_retriever.validation.pdf_validator import validate_pdf_file
+from fulltext_retriever.validation.xml_validator import validate_xml_file
 
 logger = logging.getLogger(__name__)
 
@@ -68,11 +69,11 @@ async def process_records(
             cached = await cache.get(cache_key)
             if (
                 cached is not None
-                and cached.status == RetrievalStatus.FOUND_PDF
+                and cached.status in {RetrievalStatus.FOUND_PDF, RetrievalStatus.FOUND_XML}
                 and cached.saved_path is not None
                 and cached.saved_path.is_file()
             ):
-                result.status = RetrievalStatus.FOUND_PDF
+                result.status = cached.status
                 result.winning_provider = cached.provider
                 result.saved_path = cached.saved_path
                 result.attempts.append(
@@ -83,7 +84,8 @@ async def process_records(
                         detail="Validierte Datei aus dem Cache wiederverwendet.",
                     )
                 )
-                _stage_for_zotero(result, settings)
+                if result.status == RetrievalStatus.FOUND_PDF:
+                    _stage_for_zotero(result, settings)
                 results.append(result)
                 continue
             if cached is not None and cached.status == RetrievalStatus.NOT_FOUND:
@@ -132,26 +134,44 @@ async def process_records(
                     continue
 
                 for candidate in candidates:
-                    if candidate.content_kind.lower() != "pdf":
+                    content_kind = candidate.content_kind.casefold()
+                    if content_kind not in {"pdf", "xml"}:
                         result.attempts.append(
                             AttemptLog(
                                 stage=candidate.stage,
                                 provider=candidate.provider,
                                 outcome="unsupported_content",
-                                detail="Dieser Durchlauf verarbeitet nur PDF-Kandidaten.",
+                                detail=(
+                                    "Dieser Durchlauf verarbeitet nur PDF- und JATS-XML-Kandidaten."
+                                ),
                             )
                         )
                         continue
 
-                    filename = f"{hashlib.sha256(cache_key.encode()).hexdigest()}.pdf"
-                    target_path = settings.pdf_dir / filename
+                    status = (
+                        RetrievalStatus.FOUND_PDF
+                        if content_kind == "pdf"
+                        else RetrievalStatus.FOUND_XML
+                    )
+                    target_dir = settings.pdf_dir if content_kind == "pdf" else settings.xml_dir
+                    extension = "pdf" if content_kind == "pdf" else "xml"
+                    filename = f"{hashlib.sha256(cache_key.encode()).hexdigest()}.{extension}"
+                    target_path = target_dir / filename
                     try:
-                        saved_path, validation_reason = await _download_pdf(
-                            candidate,
-                            client,
-                            settings,
-                            target_path,
-                        )
+                        if content_kind == "pdf":
+                            saved_path, validation_reason = await _download_pdf(
+                                candidate,
+                                client,
+                                settings,
+                                target_path,
+                            )
+                        else:
+                            saved_path, validation_reason = await _download_xml(
+                                candidate,
+                                client,
+                                settings,
+                                target_path,
+                            )
                     except Exception as exc:
                         had_provider_error = True
                         detail = _error_detail(exc)
@@ -184,9 +204,11 @@ async def process_records(
                         continue
 
                     if saved_path is None:
-                        raise RuntimeError("PDF-Download endete ohne Datei oder Validierungsgrund.")
+                        raise RuntimeError(
+                            "Volltext-Download endete ohne Datei oder Validierungsgrund."
+                        )
 
-                    result.status = RetrievalStatus.FOUND_PDF
+                    result.status = status
                     result.winning_stage = candidate.stage
                     result.winning_provider = candidate.provider
                     result.saved_path = saved_path
@@ -195,22 +217,27 @@ async def process_records(
                             stage=candidate.stage,
                             provider=candidate.provider,
                             outcome="validated",
-                            detail="PDF heruntergeladen und strukturell validiert.",
+                            detail=(
+                                "PDF heruntergeladen und strukturell validiert."
+                                if content_kind == "pdf"
+                                else "JATS-XML heruntergeladen und strukturell validiert."
+                            ),
                         )
                     )
                     await cache.put(
                         cache_key,
-                        RetrievalStatus.FOUND_PDF,
+                        status,
                         provider=candidate.provider,
                         saved_path=saved_path,
                     )
-                    _stage_for_zotero(result, settings)
+                    if status == RetrievalStatus.FOUND_PDF:
+                        _stage_for_zotero(result, settings)
                     break
 
-                if result.status == RetrievalStatus.FOUND_PDF:
+                if result.status in {RetrievalStatus.FOUND_PDF, RetrievalStatus.FOUND_XML}:
                     break
 
-            if result.status != RetrievalStatus.FOUND_PDF:
+            if result.status not in {RetrievalStatus.FOUND_PDF, RetrievalStatus.FOUND_XML}:
                 if had_validation_failure:
                     result.status = RetrievalStatus.FAILED_VALIDATION
                 elif had_provider_error:
@@ -263,7 +290,11 @@ async def process_persisted_run(run_id: str, settings: Settings) -> None:
 
 
 def _stage_for_zotero(result: RetrievalResult, settings: Settings) -> None:
-    if not settings.copy_valid_to_zotero_staging or result.saved_path is None:
+    if (
+        result.status != RetrievalStatus.FOUND_PDF
+        or not settings.copy_valid_to_zotero_staging
+        or result.saved_path is None
+    ):
         return
     try:
         stage_for_zotero(result.saved_path, settings.staging_zotero_dir)
@@ -303,6 +334,38 @@ async def _download_pdf(
             min_bytes=settings.min_pdf_bytes,
             use_pikepdf=True,
         )
+        if not validation.valid:
+            settings.quarantine_dir.mkdir(parents=True, exist_ok=True)
+            quarantine_path = settings.quarantine_dir / (
+                f"{target_path.stem}.{uuid4().hex}.invalid"
+            )
+            temp_path.replace(quarantine_path)
+            return None, validation.reason
+
+        temp_path.replace(target_path)
+        return target_path, None
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+async def _download_xml(
+    candidate: RetrievalCandidate,
+    client: PoliteHttpClient,
+    settings: Settings,
+    target_path: Path,
+) -> tuple[Path | None, str | None]:
+    """Stream, validate, and atomically place one JATS XML candidate."""
+    settings.xml_dir.mkdir(parents=True, exist_ok=True)
+    temp_path = target_path.with_name(f".{target_path.name}.{uuid4().hex}.part")
+
+    try:
+        async with client.stream(candidate.url, headers=candidate.request_headers) as response:
+            response.raise_for_status()
+            with temp_path.open("wb") as output:
+                async for chunk in response.aiter_bytes():
+                    output.write(chunk)
+
+        validation = validate_xml_file(temp_path)
         if not validation.valid:
             settings.quarantine_dir.mkdir(parents=True, exist_ok=True)
             quarantine_path = settings.quarantine_dir / (

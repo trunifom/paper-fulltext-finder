@@ -8,10 +8,13 @@ eine strukturelle Validierung (`Content-Type`, Magic Bytes, `pikepdf`/`qpdf`).
 
 Der Durchlauf prueft zuerst den positiven und negativen SQLite-Cache und fragt
 anschliessend die Provider der aktivierten Stufen in Kaskadenreihenfolge ab.
-PDFs werden gestreamt, strukturell validiert und deterministisch gespeichert;
-unbrauchbare Antworten kommen in Quarantaene. API-Ausnahmen werden je Provider
-protokolliert, ohne den restlichen Batch abzubrechen. Die Pipeline speichert
-derzeit PDF-Dateien; XML-APIs werden nur zur Metadaten-/Link-Ermittlung genutzt.
+PDFs und JATS-XML werden gestreamt, strukturell validiert und deterministisch in
+ihren jeweiligen Zielordnern gespeichert; unbrauchbare Antworten kommen in
+Quarantaene. XML gilt nur dann als Volltext, wenn es wohlgeformt ist und einen
+Artikel mit nichtleerem Text im `<body>` enthaelt. Externe Entitaeten und
+Netzwerkladevorgaenge sind bei der XML-Pruefung deaktiviert. Gueltige Dateien beider Formate werden im Lookup-Cache
+wiederverwendet; nur PDFs werden fuer Zotero-Staging bereitgestellt. API-Ausnahmen
+werden je Provider protokolliert, ohne den restlichen Batch abzubrechen.
 
 Die Rate-Limits werden aus `config/rate_limits.toml` geladen. Fehlt diese lokale,
 nicht einzucheckende Datei, dient `config/rate_limits.example.toml` als Vorlage.
@@ -47,7 +50,9 @@ die weiterhin bereitgestellten `latest_report`-Dateien.
 2. **Stufe 2 — Offene Volltext- & XML-APIs (`stage2_open_apis.py`)**
    Unpaywall, OpenAlex und CORE v3 sowie Europe PMC (exakter DOI/PMCID-Abgleich,
    nur explizit Open Access), arXiv (validierte ID ueber die offizielle Atom-API),
-   Zenodo (exakter DOI und PDF-Datei). Open Research Europe ist fuer einzelne
+   Zenodo (exakter DOI und PDF-Datei). Europe PMC bietet nach exaktem DOI-/PMCID-
+   und Open-Access-Abgleich PDF-Kandidaten sowie `fullTextXML` als JATS-Fallback.
+   Open Research Europe ist fuer einzelne
    OAI-PMH-IDs mit konfiguriertem `oai_openaire_jats`-Endpunkt verfuegbar; es findet
    kein ungezieltes Harvesting statt. API- und Dateiantworten werden im
    Downloadpfad weiterhin auf echte PDF-Signaturen geprueft.

@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 import httpx
 
 from fulltext_retriever.config import DomainRateLimit, Settings
-from fulltext_retriever.exceptions import RateLimitError
+from fulltext_retriever.exceptions import ProviderUnavailableError, RateLimitError
 from fulltext_retriever.http.headers import parse_retry_after_seconds
 from fulltext_retriever.http.rate_limiter import DomainRateLimiter
 from fulltext_retriever.logging_setup import protect_http_logging
@@ -28,6 +28,17 @@ _CROSS_ORIGIN_REDIRECT_HEADERS = frozenset(
     }
 )
 _RETRYABLE_STATUS_CODES = frozenset({408, 500, 502, 503, 504})
+
+
+def _check_publisher_access(host: str) -> None:
+    normalized_host = host.lower().rstrip(".")
+    if normalized_host in {"oup.com", "oup.silverchair-cdn.com"} or normalized_host.endswith(
+        (".oup.com", ".oup.silverchair-cdn.com")
+    ):
+        raise ProviderUnavailableError(
+            "Automatisierte OUP-Abrufe sind vorübergehend gesperrt, "
+            "bis Zeitfenster und Abruflimits zuverlässig eingehalten werden."
+        )
 
 
 class PoliteHttpClient:
@@ -127,6 +138,7 @@ class PoliteHttpClient:
         )
         for _ in range(self._client.max_redirects + 1):
             host = request.url.host
+            _check_publisher_access(host)
             async with self._limiter.request_slot(host):
                 response = await self._client.send(
                     request,
@@ -193,6 +205,7 @@ class PoliteHttpClient:
     ) -> httpx.Response:
         for _ in range(self._client.max_redirects + 1):
             host = request.url.host
+            _check_publisher_access(host)
             async with self._limiter.request_slot(host):
                 response = await self._client.send(
                     request,

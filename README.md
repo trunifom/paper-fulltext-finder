@@ -46,6 +46,11 @@ Stufe 6 (Browser-Fallback) ist noch nicht implementiert und kann nicht aktiviert
 werden. Die Oberfläche weist ausdrücklich darauf hin; alle übrigen Kaskadenstufen
 bleiben davon unberührt.
 
+Automatisierte Abrufe von `oup.com`, `oup.silverchair-cdn.com` und deren
+Subdomains sind vorsorglich gesperrt, bis das OUP-Zeitfenster und die
+Abrufgrenzen zuverlässig durchgesetzt werden. Betroffene Treffer werden
+entsprechend protokolliert.
+
 Die Oberfläche startest du anschliessend mit:
 
 ```bash

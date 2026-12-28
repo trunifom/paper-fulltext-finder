@@ -8,7 +8,7 @@ import pytest
 import respx
 
 from fulltext_retriever.config import Settings
-from fulltext_retriever.exceptions import RateLimitError
+from fulltext_retriever.exceptions import ProviderUnavailableError, RateLimitError
 from fulltext_retriever.http.client import PoliteHttpClient
 from fulltext_retriever.http.headers import (
     extract_signposting_links,
@@ -120,6 +120,47 @@ async def test_domain_rate_limiter_honors_deferred_server_cooldown(
     await limiter.wait_turn("api.example.org")
 
     assert delays == [5.0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["get", "head", "post", "stream"])
+@pytest.mark.parametrize("host", ["academic.oup.com", "oup.silverchair-cdn.com"])
+async def test_oup_requests_are_blocked_before_sending(
+    tmp_path: Path, method: str, host: str
+) -> None:
+    settings = Settings(cache_db=tmp_path / "cache.sqlite", max_retries=0)
+    with respx.mock(assert_all_called=False) as router:
+        route = router.route(host=host).mock(return_value=httpx.Response(200))
+        async with PoliteHttpClient(settings) as client:
+            with pytest.raises(ProviderUnavailableError, match="OUP"):
+                if method == "stream":
+                    async with client.stream(f"https://{host}/article"):
+                        pass
+                else:
+                    await getattr(client, method)(f"https://{host}/article")
+    assert route.call_count == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+async def test_redirect_to_oup_is_blocked(tmp_path: Path, stream: bool) -> None:
+    settings = Settings(cache_db=tmp_path / "cache.sqlite", max_retries=0)
+    with respx.mock(assert_all_called=False) as router:
+        source = router.get("https://example.org/article").mock(
+            return_value=httpx.Response(302, headers={"Location": "https://academic.oup.com/pdf"})
+        )
+        blocked = router.get("https://academic.oup.com/pdf").mock(
+            return_value=httpx.Response(200)
+        )
+        async with PoliteHttpClient(settings) as client:
+            with pytest.raises(ProviderUnavailableError, match="OUP"):
+                if stream:
+                    async with client.stream("https://example.org/article", follow_redirects=True):
+                        pass
+                else:
+                    await client.get("https://example.org/article", follow_redirects=True)
+    assert source.call_count == 1
+    assert blocked.call_count == 0
 
 
 @pytest.mark.asyncio

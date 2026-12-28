@@ -138,6 +138,29 @@ async def test_landing_failure_preserves_existing_signposted_candidates(
 
 
 @pytest.mark.asyncio
+async def test_blocked_oup_landing_preserves_other_signposted_candidates(tmp_path: Path) -> None:
+    doi = "10.1000/example"
+    settings = _settings(tmp_path)
+    with respx.mock as router:
+        router.head(f"https://doi.org/{doi}").mock(
+            return_value=httpx.Response(
+                302,
+                headers={
+                    "Location": "https://academic.oup.com/article",
+                    "Link": '<https://repo.example.org/paper.pdf>; rel="item"; '
+                    'type="application/pdf"',
+                },
+            )
+        )
+        async with PoliteHttpClient(settings) as client:
+            candidates = await SignpostingProvider().find_candidates(
+                ReferenceRecord(source_file="test.ris", doi=doi), client, settings
+            )
+
+    assert [candidate.url for candidate in candidates] == ["https://repo.example.org/paper.pdf"]
+
+
+@pytest.mark.asyncio
 async def test_signposting_ignores_links_anchored_to_other_articles(tmp_path: Path) -> None:
     doi = "10.1000/example"
     with respx.mock as router:

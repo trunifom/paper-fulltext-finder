@@ -8,7 +8,7 @@ from urllib.parse import quote, urljoin, urlparse
 import httpx
 
 from fulltext_retriever.config import Settings
-from fulltext_retriever.exceptions import RateLimitError
+from fulltext_retriever.exceptions import ProviderUnavailableError, RateLimitError
 from fulltext_retriever.http.client import PoliteHttpClient
 from fulltext_retriever.http.headers import extract_signposting_links
 from fulltext_retriever.ingest.normalizer import normalize_doi
@@ -91,7 +91,7 @@ class SignpostingProvider(BaseProvider):
                 )
                 if landing.status_code >= 400:
                     landing.raise_for_status()
-            except (httpx.HTTPError, RateLimitError) as exc:
+            except (httpx.HTTPError, ProviderUnavailableError, RateLimitError) as exc:
                 if not candidates and negotiated is None:
                     raise
                 logger.warning(

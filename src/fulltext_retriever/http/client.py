@@ -12,6 +12,7 @@ from fulltext_retriever.config import DomainRateLimit, Settings
 from fulltext_retriever.exceptions import RateLimitError
 from fulltext_retriever.http.headers import parse_retry_after_seconds
 from fulltext_retriever.http.rate_limiter import DomainRateLimiter
+from fulltext_retriever.logging_setup import protect_http_logging
 
 _CROSS_ORIGIN_REDIRECT_HEADERS = frozenset(
     {
@@ -37,6 +38,7 @@ class PoliteHttpClient:
         settings: Settings,
         rate_limiter: DomainRateLimiter | None = None,
     ) -> None:
+        protect_http_logging(settings)
         self._settings = settings
         self._limiter = rate_limiter or DomainRateLimiter(
             rates_per_domain={

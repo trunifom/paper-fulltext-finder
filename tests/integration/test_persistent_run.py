@@ -10,6 +10,14 @@ from fulltext_retriever.models import ReferenceRecord, RetrievalResult, Retrieva
 from fulltext_retriever.pipeline import process_persisted_run
 
 
+class _OfflineClient(PoliteHttpClient):
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+
+    async def __aexit__(self, *args: object) -> None:
+        return None
+
+
 def _settings(tmp_path: Path) -> Settings:
     return Settings(
         cache_db=tmp_path / "cache.sqlite",
@@ -58,6 +66,7 @@ async def test_persistent_run_pauses_between_records_and_resumes(
         return [RetrievalResult(record=batch[0], status=RetrievalStatus.NOT_FOUND)]
 
     monkeypatch.setattr("fulltext_retriever.pipeline.process_records", fake_process_records)
+    monkeypatch.setattr("fulltext_retriever.pipeline.PoliteHttpClient", _OfflineClient)
     worker = asyncio.create_task(process_persisted_run(run_id, settings))
     await asyncio.wait_for(first_record_started.wait(), timeout=2)
     assert await store.request_pause(run_id)
@@ -113,6 +122,7 @@ async def test_persistent_run_cancel_leaves_unprocessed_records_resumable(
         return [RetrievalResult(record=batch[0], status=RetrievalStatus.NOT_FOUND)]
 
     monkeypatch.setattr("fulltext_retriever.pipeline.process_records", fake_process_records)
+    monkeypatch.setattr("fulltext_retriever.pipeline.PoliteHttpClient", _OfflineClient)
     worker = asyncio.create_task(process_persisted_run(run_id, settings))
     await asyncio.wait_for(first_record_started.wait(), timeout=2)
     assert await store.request_cancel(run_id)

@@ -73,6 +73,11 @@ Beim Öffnen werden keine Provider kontaktiert. Ein Verbindungstest startet erst
 nach ausdrücklichem Klick eine einzelne, rate-limit-geregelte Anfrage und lädt
 keine Volltexte herunter.
 
+Neue CLI-Protokolle und HTTPX-Meldungen maskieren URL-Abfrageparameter und
+bekannte Zugangsdaten. Ältere Logs können weiterhin vertrauliche Angaben
+enthalten und sollten vor einer Weitergabe geprüft werden. Falls ein Schlüssel
+offengelegt wurde, muss er beim jeweiligen Anbieter ersetzt werden.
+
 Jeder Lauf erhält unter `data/outputs/` einen eigenen Ordner mit Zeitstempel,
 bereinigtem Eingabedateinamen und eindeutiger Lauf-ID, zum Beispiel
 `2026-12-27_12-38_stressfragebogen-ris_a1b2c3d4/`. Darin liegen die Unterordner

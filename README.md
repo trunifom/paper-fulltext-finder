@@ -86,8 +86,9 @@ bereinigtem Eingabedateinamen und eindeutiger Lauf-ID, zum Beispiel
 Die JSON-, CSV- und Nacharbeitsberichte bleiben dadurch eindeutig einem Lauf
 zugeordnet. Die SQLite-Datenbank und der Lookup-Cache bleiben laufübergreifend
 gemeinsam nutzbar. In der GUI zeigt die Laufübersicht jeden Eingabedatensatz
-einschliesslich offener Einträge, Ergebnisstatus und Verfügbarkeit gespeicherter
-Dateien.
+einschliesslich offener Einträge, Ergebnisstatus, Prüf- und Lizenzhinweisen
+sowie Verfügbarkeit gespeicherter Dateien. Bei älteren Ergebnissen können die
+Prüf- und Lizenzinformationen fehlen.
 
 PDF- und XML-Dateien erhalten im Laufordner einen einheitlichen Namen aus
 `doi_`, einer Windows-sicher gekürzten DOI und einem eindeutigen Prüfwert,

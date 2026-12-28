@@ -11,6 +11,12 @@ from fulltext_retriever.cache.run_store import RetrievalRunStore
 from fulltext_retriever.config import Settings, write_settings_profile
 from fulltext_retriever.exceptions import InputParseError
 from fulltext_retriever.gui.service import parse_uploaded_references
+from fulltext_retriever.models import (
+    DocumentProvenance,
+    ReferenceRecord,
+    RetrievalResult,
+    RetrievalStatus,
+)
 
 APP_PATH = Path(__file__).parents[2] / "src" / "fulltext_retriever" / "gui" / "app.py"
 
@@ -208,3 +214,54 @@ def test_publisher_diagnostics_does_not_offer_unverified_connection_test(
     assert not app.exception
     assert "Verlags-TDM-APIs" not in app.selectbox(key="diagnostic_provider").options
     assert any("nicht bestätigt" in caption.value for caption in app.caption)
+
+
+def test_results_show_review_and_license_hints_for_new_and_legacy_results(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "cache.sqlite"
+    monkeypatch.setenv("CACHE_DB", str(db_path))
+    store = RetrievalRunStore(db_path)
+
+    async def create_run() -> str:
+        await store.init()
+        records = [
+            ReferenceRecord(source_file="input.ris", doi=f"10.1234/{name}")
+            for name in ("new", "legacy", "pending")
+        ]
+        run_id = await store.create_run(records)
+        assert await store.start_run(run_id)
+        for record, provenance in (
+            (
+                records[0],
+                DocumentProvenance(
+                    license_hint="cc-by", review_reasons=["Vollständigkeit prüfen"]
+                ),
+            ),
+            (records[1], None),
+        ):
+            item = await store.claim_next_item(run_id)
+            assert item is not None
+            await store.save_item_result(
+                item,
+                RetrievalResult(
+                    record=record, status=RetrievalStatus.FOUND_PDF, provenance=provenance
+                ),
+            )
+        return run_id
+
+    run_id = asyncio.run(create_run())
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30)
+    app.session_state["active_run_id"] = run_id
+    with respx.mock:
+        app.run()
+
+    assert not app.exception
+    rows = app.dataframe[-1].value
+    assert rows["Prüfhinweise"].tolist() == [
+        "Vollständigkeit prüfen",
+        "Keine Prüfinformation gespeichert",
+        "",
+    ]
+    assert rows["Lizenzhinweis"].tolist() == ["cc-by", "Unbekannt", ""]

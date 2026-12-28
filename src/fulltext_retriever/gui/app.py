@@ -783,6 +783,8 @@ def render_selected_run() -> None:
                         ),
                         "Status": item_status,
                         "Anbieter": "",
+                        "Prüfhinweise": "",
+                        "Lizenzhinweis": "",
                         "Datei": "",
                         "Datei vorhanden": "—",
                     }
@@ -798,6 +800,20 @@ def render_selected_run() -> None:
                     ),
                     "Status": _RESULT_STATUS_LABELS[result.status],
                     "Anbieter": result.winning_provider or "",
+                    "Prüfhinweise": (
+                        " | ".join(result.provenance.review_reasons)
+                        if result.provenance and result.provenance.review_reasons
+                        else "Keine Prüfinformation gespeichert"
+                        if result.status in {RetrievalStatus.FOUND_PDF, RetrievalStatus.FOUND_XML}
+                        else ""
+                    ),
+                    "Lizenzhinweis": (
+                        result.provenance.license_hint
+                        if result.provenance and result.provenance.license_hint
+                        else "Unbekannt"
+                        if result.status in {RetrievalStatus.FOUND_PDF, RetrievalStatus.FOUND_XML}
+                        else ""
+                    ),
                     "Datei": str(result.saved_path) if result.saved_path else "",
                     "Datei vorhanden": (
                         "Ja"
@@ -835,7 +851,7 @@ def render_selected_run() -> None:
             st.dataframe(
                 filtered_rows,
                 hide_index=True,
-                alt="Gefilterte Retrieval-Ergebnisse mit DOI, Status, Anbieter und Dateipfad",
+                alt="Ergebnisse mit Status, Prüfhinweisen, Lizenzhinweisen und Dateipfad",
                 column_config={
                     "Hochschulresolver": st.column_config.LinkColumn(
                         "Hochschulresolver",

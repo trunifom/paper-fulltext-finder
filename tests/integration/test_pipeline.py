@@ -158,6 +158,7 @@ async def test_process_records_downloads_and_caches_valid_pdf(tmp_path: Path) ->
     assert first[0].status == RetrievalStatus.FOUND_PDF
     assert first[0].saved_path is not None
     assert first[0].saved_path.is_file()
+    assert first[0].saved_path.name.startswith("doi_10.1000_example_")
     assert list((tmp_path / "staging").glob("*.pdf"))[0].read_bytes() == pdf_bytes
     assert second[0].status == RetrievalStatus.FOUND_PDF
     assert second[0].attempts[0].outcome == "cache_hit"
@@ -205,7 +206,31 @@ async def test_cache_hit_copies_file_into_the_current_run_directory(tmp_path: Pa
     assert saved_path is not None
     assert saved_path.parent == second_settings.pdf_dir
     assert saved_path.is_file()
+    assert saved_path.name.startswith("doi_10.1000_run-specific-cache_")
     assert saved_path.read_bytes() == pdf_bytes
+
+
+async def test_cache_hit_copies_legacy_name_in_same_directory(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    settings.pdf_dir.mkdir(parents=True)
+    legacy_path = settings.pdf_dir / "legacy-hash.pdf"
+    pdf_bytes = _make_pdf(legacy_path)
+    cache = SqliteCacheStore(settings.cache_db)
+    await cache.init()
+    await cache.put(
+        "10.1000/legacy",
+        RetrievalStatus.FOUND_PDF,
+        provider="unpaywall",
+        saved_path=legacy_path,
+    )
+
+    with respx.mock:
+        result = (await process_records([_record("10.1000/legacy")], settings))[0]
+
+    assert result.saved_path is not None
+    assert result.saved_path.name.startswith("doi_10.1000_legacy_")
+    assert result.saved_path.read_bytes() == pdf_bytes
+    assert legacy_path.read_bytes() == pdf_bytes
 
 
 async def test_process_records_quarantines_false_pdf_response(tmp_path: Path) -> None:

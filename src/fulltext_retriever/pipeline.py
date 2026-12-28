@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 import shutil
 from contextlib import AsyncExitStack
@@ -35,7 +34,11 @@ from fulltext_retriever.models import (
 )
 from fulltext_retriever.providers.base import ProviderBatchResult
 from fulltext_retriever.providers.registry import build_default_providers
-from fulltext_retriever.run_outputs import prepare_run_output_dirs, settings_for_run
+from fulltext_retriever.run_outputs import (
+    build_fulltext_filename,
+    prepare_run_output_dirs,
+    settings_for_run,
+)
 from fulltext_retriever.validation.pdf_validator import validate_pdf_file
 from fulltext_retriever.validation.xml_validator import validate_xml_file
 
@@ -145,11 +148,9 @@ async def process_records(
             ):
                 content_kind = "pdf" if cached.status == RetrievalStatus.FOUND_PDF else "xml"
                 target_dir = settings.pdf_dir if content_kind == "pdf" else settings.xml_dir
-                target_path = target_dir / (
-                    f"{hashlib.sha256(cache_key.encode()).hexdigest()}.{content_kind}"
-                )
+                target_path = target_dir / build_fulltext_filename(cache_key, content_kind)
                 cached_path = cached.saved_path
-                if cached_path.resolve().parent != target_dir.resolve():
+                if cached_path.resolve() != target_path.resolve():
                     copy_path = target_path.with_name(
                         f".{target_path.name}.{uuid4().hex}.part"
                     )
@@ -316,7 +317,7 @@ async def _process_candidates(
         )
         target_dir = settings.pdf_dir if content_kind == "pdf" else settings.xml_dir
         extension = "pdf" if content_kind == "pdf" else "xml"
-        filename = f"{hashlib.sha256(state.cache_key.encode()).hexdigest()}.{extension}"
+        filename = build_fulltext_filename(state.cache_key, extension)
         target_path = target_dir / filename
         try:
             if content_kind == "pdf":

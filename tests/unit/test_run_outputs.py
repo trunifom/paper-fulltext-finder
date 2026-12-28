@@ -1,13 +1,35 @@
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from fulltext_retriever.config import Settings
 from fulltext_retriever.models import RetrievalRunStatus, RetrievalRunSummary
 from fulltext_retriever.run_outputs import (
+    build_fulltext_filename,
     build_run_output_dir,
     prepare_run_output_dirs,
     settings_for_run,
 )
+
+
+def test_fulltext_filename_is_readable_safe_and_distinguishes_collisions() -> None:
+    first = build_fulltext_filename("10.1000/a:b<c>d", "pdf")
+    second = build_fulltext_filename("10.1000/a/b<c>d", "pdf")
+    assert first.startswith("doi_10.1000_a_b_c_d_")
+    assert first.endswith(".pdf")
+    assert first != second
+    assert all(character not in first for character in '<>:"/\\|?*')
+    assert build_fulltext_filename("10.1000/" + "a" * 300, "xml").endswith(".xml")
+    assert len(build_fulltext_filename("10.1000/" + "a" * 300, "xml")) <= 57
+
+
+@pytest.mark.parametrize(("doi", "extension"), [("", "pdf"), ("10.1000/a", "exe")])
+def test_fulltext_filename_rejects_missing_doi_or_invalid_extension(
+    doi: str, extension: str
+) -> None:
+    with pytest.raises(ValueError):
+        build_fulltext_filename(doi, extension)
 
 
 def test_run_output_directory_is_safe_and_collision_resistant(tmp_path: Path) -> None:

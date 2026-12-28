@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import unicodedata
 from datetime import datetime
@@ -11,6 +12,7 @@ from fulltext_retriever.config import Settings
 from fulltext_retriever.models import RetrievalRunSummary
 
 _MAX_INPUT_SLUG_LENGTH = 48
+_MAX_DOI_SLUG_LENGTH = 32
 _WINDOWS_RESERVED_NAMES = {
     "CON",
     "PRN",
@@ -19,6 +21,19 @@ _WINDOWS_RESERVED_NAMES = {
     *(f"COM{number}" for number in range(1, 10)),
     *(f"LPT{number}" for number in range(1, 10)),
 }
+
+
+def build_fulltext_filename(doi: str, extension: str) -> str:
+    """Build a readable, Windows-safe filename that distinguishes normalized DOIs."""
+    normalized_doi = doi.strip().lower()
+    if not normalized_doi:
+        raise ValueError("Eine DOI wird für den Dateinamen benötigt.")
+    if extension not in {"pdf", "xml"}:
+        raise ValueError("Für Volltextdateien werden nur PDF und XML unterstützt.")
+    slug = re.sub(r"[^a-z0-9._-]+", "_", normalized_doi).strip("._-")
+    slug = slug[:_MAX_DOI_SLUG_LENGTH].rstrip("._-") or "eintrag"
+    digest = hashlib.sha256(normalized_doi.encode("utf-8")).hexdigest()[:16]
+    return f"doi_{slug}_{digest}.{extension}"
 
 
 def build_run_output_dir(

@@ -83,6 +83,12 @@ gemeinsam nutzbar. In der GUI zeigt die Laufübersicht jeden Eingabedatensatz
 einschliesslich offener Einträge, Ergebnisstatus und Verfügbarkeit gespeicherter
 Dateien.
 
+PDF- und XML-Dateien erhalten im Laufordner einen einheitlichen Namen aus
+`doi_`, einer Windows-sicher gekürzten DOI und einem eindeutigen Prüfwert,
+zum Beispiel `doi_10.1000_beispiel_0123456789abcdef.pdf`. Die vollständige
+DOI und der zugehörige Dateipfad stehen im Ergebnisbericht. Bestehende
+Cache-Dateien werden in den Laufordner kopiert; Originaldateien bleiben erhalten.
+
 CLI-Läufe werden dauerhaft in derselben SQLite-Datenbank wie der Lookup-Cache
 gespeichert. `run` gibt eine Lauf-ID aus; mit `runs` und `status <Lauf-ID>` lassen
 sich Fortschritt und Zustand später prüfen. `pause <Lauf-ID>` und

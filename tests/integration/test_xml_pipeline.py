@@ -76,6 +76,7 @@ async def test_pipeline_saves_and_caches_valid_xml(
 
     assert first.status == RetrievalStatus.FOUND_XML
     assert first.saved_path is not None and first.saved_path.suffix == ".xml"
+    assert first.saved_path.name.startswith("doi_10.1234_xml_")
     assert first.saved_path.read_bytes() == _VALID_JATS
     assert second.status == RetrievalStatus.FOUND_XML
     assert second.attempts[0].outcome == "cache_hit"

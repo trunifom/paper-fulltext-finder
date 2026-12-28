@@ -118,11 +118,12 @@ class PoliteHttpClient:
         url: str,
         kwargs: dict[str, object],
     ) -> httpx.Response:
-        follow_redirects = kwargs.pop("follow_redirects", False) is True
+        request_kwargs = dict(kwargs)
+        follow_redirects = request_kwargs.pop("follow_redirects", False) is True
         request = self._client.build_request(
             method,
             url,
-            **kwargs,  # type: ignore[arg-type]
+            **request_kwargs,  # type: ignore[arg-type]
         )
         for _ in range(self._client.max_redirects + 1):
             host = request.url.host

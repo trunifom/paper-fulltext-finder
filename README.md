@@ -67,6 +67,11 @@ anpassbar. Optional kann `INSTITUTIONAL_RESOLVER_URL` (oder das Feld
 der Hochschulbibliothek gesetzt werden. Die Ergebnistabelle zeigt dann einen
 Link zur Bibliothek; die Anwendung verarbeitet dabei keine Zugangsdaten und
 umgeht keine Zugriffsbeschränkungen.
+Bei temporären HTTP-Fehlern und Rate-Limits werden konfigurierte
+Wiederholungen und Wartezeiten berücksichtigt; auch nach Weiterleitungen
+bleibt die Weiterleitung beim erneuten Versuch aktiv. Numerische Reset-Header
+werden abhängig von ihrer Größenordnung als relative Sekunden oder als
+Unix-Zeitstempel in Sekunden beziehungsweise Millisekunden interpretiert.
 „Logs und Diagnose“ zeigt Konfigurations- und Provider-Status, Speicherorte,
 gefilterte Protokollauszüge und ausschließlich Metadaten der Quarantäne-Dateien.
 Beim Öffnen werden keine Provider kontaktiert. Ein Verbindungstest startet erst

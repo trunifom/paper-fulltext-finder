@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -11,6 +12,7 @@ from time import time
 LINK_ENTRY_RE = re.compile(r"<([^>]+)>(.*)")
 REL_RE = re.compile(r'rel="([^"]+)"|rel=([^\s;]+)', re.IGNORECASE)
 TYPE_RE = re.compile(r'type="([^"]+)"|type=([^\s;]+)', re.IGNORECASE)
+_MIN_UNIX_RESET_TIMESTAMP = 1_000_000_000
 
 
 def parse_retry_after_seconds(headers: Mapping[str, str]) -> float | None:
@@ -22,9 +24,13 @@ def parse_retry_after_seconds(headers: Mapping[str, str]) -> float | None:
             continue
         try:
             parsed = float(val.strip())
+            if not math.isfinite(parsed):
+                continue
             if parsed >= 0:
-                if key != "retry-after" and parsed > time():
-                    return parsed - time()
+                if key != "retry-after" and parsed >= _MIN_UNIX_RESET_TIMESTAMP:
+                    if parsed >= _MIN_UNIX_RESET_TIMESTAMP * 1000:
+                        parsed /= 1000
+                    return max(0.0, parsed - time())
                 return parsed
         except ValueError:
             if key != "retry-after":

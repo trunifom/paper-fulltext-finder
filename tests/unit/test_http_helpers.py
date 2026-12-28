@@ -44,6 +44,27 @@ def test_retry_after_supports_seconds_http_date_and_epoch_reset() -> None:
     assert parse_retry_after_seconds({"Retry-After": "invalid"}) is None
 
 
+def test_reset_in_the_past_does_not_cause_decades_of_waiting() -> None:
+    past = (datetime.now(UTC) - timedelta(seconds=60)).timestamp()
+    delay = parse_retry_after_seconds({"X-RateLimit-Reset": str(past)})
+    assert delay == 0
+
+
+def test_reset_accepts_millisecond_epoch_and_relative_seconds() -> None:
+    future_ms = (datetime.now(UTC) + timedelta(seconds=10)).timestamp() * 1000
+    delay = parse_retry_after_seconds({"X-RateLimit-Reset": str(future_ms)})
+    assert delay is not None and 0 <= delay <= 10.1
+    assert parse_retry_after_seconds({"X-RateLimit-Reset": "3"}) == 3
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_retry_after_rejects_non_finite_numbers(value: str) -> None:
+    assert parse_retry_after_seconds({"Retry-After": value}) is None
+    assert parse_retry_after_seconds(
+        {"Retry-After": value, "X-RateLimit-Reset": "3"}
+    ) == 3
+
+
 def test_signposting_parser_preserves_commas_inside_quoted_parameters() -> None:
     links = extract_signposting_links(
         '<https://repo.example.org/article.pdf>; rel="item describedby"; '
@@ -200,6 +221,52 @@ async def test_get_retries_transient_server_error_after_configured_cooldown(
     assert response.json() == {"ok": True}
     assert route.call_count == 2
     assert delays == [2.0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code", [429, 503])
+async def test_retry_preserves_redirects_after_destination_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    status_code: int,
+) -> None:
+    delays = _install_fake_clock(monkeypatch)
+    settings = Settings(
+        cache_db=tmp_path / "cache.sqlite",
+        pdf_dir=tmp_path / "pdf",
+        domain_rate_limits={
+            "api.example.org": {"requests_per_second": 1000},
+            "cdn.example.org": {"requests_per_second": 1000},
+        },
+        max_retries=1,
+    )
+    with respx.mock as router:
+        redirect = router.get("https://api.example.org/works").mock(
+            return_value=httpx.Response(
+                302, headers={"Location": "https://cdn.example.org/works"}
+            )
+        )
+        destination = router.get("https://cdn.example.org/works").mock(
+            side_effect=[
+                httpx.Response(status_code, headers={"Retry-After": "3"}),
+                httpx.Response(200, json={"ok": True}),
+            ]
+        )
+        async with PoliteHttpClient(settings) as client:
+            response = await client.get(
+                "https://api.example.org/works",
+                headers={"Authorization": "Bearer test-secret"},
+                follow_redirects=True,
+            )
+
+    assert response.json() == {"ok": True}
+    assert redirect.call_count == 2
+    assert destination.call_count == 2
+    assert all("Authorization" not in call.request.headers for call in destination.calls)
+    assert all(
+        call.request.headers["Authorization"] == "Bearer test-secret" for call in redirect.calls
+    )
+    assert sum(delays) >= 3
 
 
 @pytest.mark.asyncio

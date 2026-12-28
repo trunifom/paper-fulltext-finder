@@ -246,7 +246,7 @@ class OpenAireGraphProvider(BaseProvider):
         response = await client.get(
             "https://api.openaire.eu/graph/v4/research-products",
             params={
-                "filter": f"ids.doi:{doi}",
+                "filter": f"pids.value:{_escape_openaire_filter_value(doi)}",
                 "page_size": 10,
             },
             headers=headers,
@@ -406,6 +406,10 @@ def _openaire_matches_doi(product: dict[str, object], doi: str) -> bool:
         for pid in pids
     )
     return matches_original or matches_pid
+
+
+def _escape_openaire_filter_value(value: str) -> str:
+    return value.replace("\\", "\\\\").replace(",", "\\,").replace("|", "\\|")
 
 
 def _related_version_dois(events: object, source_doi: str) -> list[str]:

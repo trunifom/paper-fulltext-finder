@@ -141,6 +141,32 @@ async def test_crossref_resolves_high_confidence_title_with_matching_year(
 
 
 @pytest.mark.asyncio
+async def test_crossref_preserves_legacy_doi_with_angle_brackets(tmp_path: Path) -> None:
+    title = "A comprehensive review of stress questionnaire validation"
+    doi = "10.1002/(SICI)1234-5678(2000)26:2<169::AID-AB3>3.0.CO;2-A"
+    settings = _settings(tmp_path)
+    with respx.mock:
+        respx.get("https://api.crossref.org/works").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "message": {
+                        "items": [
+                            {"DOI": doi, "title": [title], "issued": {"date-parts": [[2024]]}}
+                        ]
+                    }
+                },
+            )
+        )
+        async with PoliteHttpClient(settings) as client:
+            resolved = await CrossrefMetadataProvider().resolve_doi(
+                _record_without_doi(title), client, settings
+            )
+
+    assert resolved == doi.lower()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "items",
     [
@@ -287,13 +313,25 @@ async def test_openaire_returns_pdf_only_from_exact_open_access_product(tmp_path
             candidates = await OpenAireGraphProvider().find_candidates(_record(), client, settings)
 
     assert route.call_count == 1
-    assert route.calls[0].request.url.params["filter"] == (
-        "ids.doi:10.1000/example"
-    )
+    assert route.calls[0].request.url.params["filter"] == "pids.value:10.1000/example"
     assert [candidate.url for candidate in candidates] == [
         "https://repository.example.org/article.pdf"
     ]
     assert candidates[0].license_hint == "CC-BY"
+
+
+@pytest.mark.asyncio
+async def test_openaire_escapes_filter_operators_in_doi(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    record = ReferenceRecord(source_file="test.ris", doi=r"10.1000/a,b|c\d")
+    with respx.mock as router:
+        route = router.get("https://api.openaire.eu/graph/v4/research-products").mock(
+            return_value=httpx.Response(200, json={"results": []})
+        )
+        async with PoliteHttpClient(settings) as client:
+            await OpenAireGraphProvider().find_candidates(record, client, settings)
+
+    assert route.calls[0].request.url.params["filter"] == r"pids.value:10.1000/a\,b\|c\\d"
 
 
 @pytest.mark.asyncio

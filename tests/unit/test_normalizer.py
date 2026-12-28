@@ -15,3 +15,12 @@ def test_normalize_ebsco_openurl() -> None:
 def test_normalize_empty_or_invalid() -> None:
     assert normalize_doi(None) is None
     assert normalize_doi("kein-doi-hier") is None
+
+
+def test_normalize_legacy_doi_with_embedded_angle_brackets() -> None:
+    doi = "10.1002/(SICI)1234-5678(2000)26:2<169::AID-AB3>3.0.CO;2-A"
+    expected = doi.lower()
+
+    assert normalize_doi(doi) == expected
+    assert normalize_doi(f"https://doi.org/{doi}") == expected
+    assert normalize_doi(f"<https://doi.org/{doi}>") == expected

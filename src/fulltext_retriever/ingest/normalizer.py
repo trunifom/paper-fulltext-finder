@@ -5,7 +5,10 @@ from __future__ import annotations
 import re
 from urllib.parse import parse_qs, unquote, urlparse
 
-DOI_CORE_RE = re.compile(r"(10\.\d{4,9}/[^\s\"'<>]+)", re.IGNORECASE)
+DOI_CORE_RE = re.compile(
+    r"(10\.\d{4,9}/(?:[^\s\"'<>]|<[^<>\s\"']+>(?=[^\s\"'<>]))+)",
+    re.IGNORECASE,
+)
 DOI_PREFIX_RE = re.compile(r"^(?:doi:\s*|https?://(?:dx\.)?doi\.org/)", re.IGNORECASE)
 TRAILING_PUNCT = ".,;:) ]}>"
 

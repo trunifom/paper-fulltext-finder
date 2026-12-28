@@ -121,7 +121,12 @@ dabei nicht geprüft.
    Gezielte DOI-Anfrage an `doi.org` mit `Accept: application/pdf`; RFC-8288-`Link`-Header
    werden vor einer Dateiannahme ausgewertet. Nur sichere HTTPS-Links mit `rel=item`
    und `type=application/pdf` werden als Kandidaten verwendet. Eine PDF-ausgehandelte
-   HTTPS-Weiterleitung wird ebenfalls als Kandidat validiert.
+   HTTPS-Weiterleitung wird ebenfalls als Kandidat validiert. Bei einer ersten
+   HTTPS-Weiterleitung auf eine Landingpage werden zusätzlich deren HTTP-Header
+   per `HEAD` untersucht; weitere Weiterleitungen, HTML-Linkelemente und Linksets
+   werden dabei nicht ausgewertet. Links mit einem anderen expliziten `anchor`
+   werden verworfen. Bereits gefundene Kandidaten bleiben bei einem Fehler der
+   Landingpage erhalten; der Fehler wird protokolliert.
 6. **Stufe 6 — Browser-/Resolver-Fallback (derzeit nicht verfügbar)**
    `stage6_browser_fallback.py` ist ein Stub und wird nicht registriert. Die
    Konfiguration weist eine Aktivierung ausdrücklich zurück, bis ein sicherer

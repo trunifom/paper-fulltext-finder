@@ -12,6 +12,7 @@ from time import time
 LINK_ENTRY_RE = re.compile(r"<([^>]+)>(.*)")
 REL_RE = re.compile(r'rel="([^"]+)"|rel=([^\s;]+)', re.IGNORECASE)
 TYPE_RE = re.compile(r'type="([^"]+)"|type=([^\s;]+)', re.IGNORECASE)
+ANCHOR_RE = re.compile(r'anchor="([^"]+)"|anchor=([^\s;]+)', re.IGNORECASE)
 _MIN_UNIX_RESET_TIMESTAMP = 1_000_000_000
 
 
@@ -57,9 +58,13 @@ def extract_signposting_links(link_header: str | None) -> list[dict[str, str]]:
         url, params = match.groups()
         rel_match = REL_RE.search(params)
         type_match = TYPE_RE.search(params)
+        anchor_match = ANCHOR_RE.search(params)
         rel = (rel_match.group(1) or rel_match.group(2)) if rel_match else ""
         mime = (type_match.group(1) or type_match.group(2)) if type_match else ""
-        results.append({"url": url.strip(), "rel": rel.lower(), "type": mime.lower()})
+        link = {"url": url.strip(), "rel": rel.lower(), "type": mime.lower()}
+        if anchor_match:
+            link["anchor"] = anchor_match.group(1) or anchor_match.group(2)
+        results.append(link)
     return results
 
 

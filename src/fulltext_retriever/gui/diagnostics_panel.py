@@ -60,10 +60,15 @@ def render_diagnostics_panel(settings: Settings) -> None:
             hide_index=True,
             alt="Aktivierung und Konfigurationsstatus der Retrieval-Provider",
         )
+        st.caption(
+            "Verlags-TDM-Schlüssel werden hier nur auf Vorhandensein geprüft; "
+            "Erreichbarkeit und Berechtigung sind damit nicht bestätigt."
+        )
         testable = {
             item.name: item.label
             for item in statuses
-            if item.status == "Aktiv" and item.name not in {"local_snapshot", "wayback_archive"}
+            if item.status == "Aktiv"
+            and item.name not in {"local_snapshot", "publisher_tdm", "wayback_archive"}
         }
         if testable:
             selected_name = st.selectbox(
@@ -73,8 +78,8 @@ def render_diagnostics_panel(settings: Settings) -> None:
                 key="diagnostic_provider",
             )
             st.caption(
-                "Ein Test sendet nach Klick genau eine gezielte Anfrage an den ausgewählten "
-                "Anbieter. Es werden keine Volltexte heruntergeladen; Provider-Rate-Limits gelten."
+                "Ein Test sendet nach Klick gezielte Abfragen an den ausgewählten Anbieter. "
+                "Es werden keine Volltexte heruntergeladen; Provider-Rate-Limits gelten."
             )
             if st.button(
                 "Verbindung testen",

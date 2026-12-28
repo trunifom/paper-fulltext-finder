@@ -67,9 +67,11 @@ Protokollauszüge werden vor der Anzeige auf übliche API-Key-, Token-, E-Mail-
 und Bearer-Formate geprüft. Die Quarantäne-Ansicht liest ausschließlich Datei-
 Metadaten und zeigt niemals Inhalte an. Beim Öffnen der Diagnose werden keine
 Netzwerkzugriffe ausgelöst; ein Provider-Verbindungstest sendet erst nach
-ausdrücklichem Klick eine gezielte Anfrage über den normalen HTTP-Client und
-lädt keine Volltexte herunter. Wayback wird wegen seines strikten Backoffs
-nicht durch einen Verbindungstest aufgerufen.
+ausdrücklichem Klick gezielte Abfragen über den normalen HTTP-Client und lädt
+keine Volltexte herunter. Wayback wird wegen seines strikten Backoffs nicht
+durch einen Verbindungstest aufgerufen. Für Verlags-TDM wird nur das
+Vorhandensein von Schlüsseln angezeigt; Erreichbarkeit und Berechtigung werden
+dabei nicht geprüft.
 
 1. **Stufe 1 — Lokaler Cache & Snapshot (`stage1_snapshot.py`)**
    SQLite-Treffer-/Negativ-Cache pruefen; bei sehr hohem Volumen (>100.000 DOIs/Tag)

@@ -70,8 +70,9 @@ umgeht keine Zugriffsbeschränkungen.
 „Logs und Diagnose“ zeigt Konfigurations- und Provider-Status, Speicherorte,
 gefilterte Protokollauszüge und ausschließlich Metadaten der Quarantäne-Dateien.
 Beim Öffnen werden keine Provider kontaktiert. Ein Verbindungstest startet erst
-nach ausdrücklichem Klick eine einzelne, rate-limit-geregelte Anfrage und lädt
-keine Volltexte herunter.
+nach ausdrücklichem Klick gezielte, rate-limit-geregelte Anfragen und lädt
+keine Volltexte herunter. Bei Verlags-TDM wird nur angezeigt, ob ein Schlüssel
+hinterlegt ist; ein Verbindungstest oder Berechtigungsnachweis erfolgt nicht.
 
 Neue CLI-Protokolle und HTTPX-Meldungen maskieren URL-Abfrageparameter und
 bekannte Zugangsdaten. Ältere Logs können weiterhin vertrauliche Angaben
@@ -121,8 +122,15 @@ Nach erfolgreicher Installation empfiehlt sich ein Lockfile (`uv lock` oder `pip
 
 Validierte PDFs landen optional im jeweiligen Laufordner unter
 `zotero_staging/` und koennen mit dem Plugin `zotero-attanger` per `Ctrl+M`
-(*Match Attachment*) deterministisch den passenden Zotero-Eintraegen zugeordnet
-werden.
+(*Match Attachment*) passenden Zotero-Einträgen zugeordnet werden.
+Die Zuordnung anhand von Titelähnlichkeit ist jedoch nicht garantiert:
+DOI-Dateinamen allein reichen dafür nicht aus, und PDF-Titelmetadaten können
+fehlen oder abweichen. Bitte vorgeschlagene Zuordnungen anhand von Titel und DOI
+in Zotero manuell prüfen und Dateien bei Bedarf selbst anhängen.
+
+Für nicht gefundene Texte helfen die Hochschulbibliothek, deren Dokumentlieferung
+oder eine direkte Anfrage an die Autor:innen. Der eingestellte Open Access Button
+wird nicht mehr als Nachbearbeitungsweg empfohlen.
 
 ## Weitere Dokumentation
 

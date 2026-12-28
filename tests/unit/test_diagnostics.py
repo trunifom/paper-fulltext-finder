@@ -168,6 +168,28 @@ async def test_connection_test_does_not_call_disabled_provider(tmp_path: Path) -
     assert router.calls.call_count == 0
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "key_field",
+    ["elsevier_api_key", "wiley_tdm_token", "springer_oa_api_key", "ieee_api_key"],
+)
+async def test_publisher_key_is_not_mistaken_for_a_connection_test(
+    tmp_path: Path, key_field: str
+) -> None:
+    settings = _settings(tmp_path, enabled_stages=[4], **{key_field: "test-secret"})
+    statuses = {item.name: item for item in provider_statuses(settings)}
+
+    with respx.mock(assert_all_called=False) as router:
+        result = await run_provider_connection_test("publisher_tdm", settings)
+
+    assert statuses["publisher_tdm"].status == "Aktiv"
+    assert "nicht geprüft" in statuses["publisher_tdm"].detail
+    assert not result.success
+    assert "kein Verbindungstest verfügbar" in result.detail
+    assert router.calls.call_count == 0
+    assert "test-secret" not in repr(result)
+
+
 def test_log_tail_is_bounded_and_redacts_common_credentials(tmp_path: Path) -> None:
     log_path = tmp_path / "run_test.log"
     log_path.write_text(

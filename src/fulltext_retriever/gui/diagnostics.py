@@ -165,7 +165,7 @@ def provider_statuses(settings: Settings) -> list[ProviderStatus]:
             "Verlags-TDM-APIs",
             4,
             publisher_key_configured,
-            "Mindestens ein Verlags-API-Key ist hinterlegt."
+            "Mindestens ein Verlags-API-Key ist hinterlegt; Zugriff nicht geprüft."
             if publisher_key_configured
             else "Kein unterstützter Verlags-API-Key hinterlegt.",
         ),
@@ -336,6 +336,15 @@ async def test_provider_connection(
             success=False,
             detail="Wayback wird wegen des strikten Backoffs nicht per Testanfrage aufgerufen.",
         )
+    if provider_name == "publisher_tdm":
+        return ConnectionTestResult(
+            provider=provider_name,
+            success=False,
+            detail=(
+                "Für Verlags-TDM ist kein Verbindungstest verfügbar. "
+                "Ein hinterlegter Schlüssel bestätigt weder Erreichbarkeit noch Berechtigung."
+            ),
+        )
 
     record = _connection_test_record(provider_name, settings)
     try:
@@ -395,16 +404,6 @@ async def test_provider_connection(
 
 def _connection_test_record(provider_name: str, settings: Settings) -> ReferenceRecord:
     doi = None if provider_name == "crossref_metadata" else _DOI_TEST_VALUE
-    if provider_name == "publisher_tdm":
-        if settings.elsevier_api_key:
-            doi = "10.1016/j.diagnostic.2026.01.001"
-        elif settings.wiley_tdm_token:
-            doi = "10.1002/diagnostic.1"
-        elif settings.springer_oa_api_key:
-            doi = "10.1007/sdiagnostic"
-        elif settings.ieee_api_key:
-            doi = "10.1109/DIAG.1"
-
     record = ReferenceRecord(
         source_file="provider-diagnostic",
         doi=doi,

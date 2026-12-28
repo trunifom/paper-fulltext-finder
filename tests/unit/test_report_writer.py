@@ -93,6 +93,8 @@ def test_follow_up_csv_contains_only_unresolved_records(tmp_path: Path) -> None:
     assert rows[0]["doi"] == "10.1000/missing"
     assert rows[0]["authors"] == "Ada Author; Grace Author"
     assert "manuell anfragen" in rows[0]["next_action"]
+    assert "Hochschulbibliothek" in rows[0]["next_action"]
+    assert "Open Access Button" not in content
     assert write_follow_up_list([found, missing], tmp_path / "follow_up.csv").is_file()
 
 

@@ -145,7 +145,9 @@ def _follow_up_row(result: RetrievalResult) -> dict[str, str | None]:
         next_action = "Cache-Datei und Laufprotokoll manuell prüfen."
     else:
         next_action = {
-            RetrievalStatus.NOT_FOUND: "Im Open Access Button prüfen oder manuell anfragen.",
+            RetrievalStatus.NOT_FOUND: (
+                "Hochschulbibliothek prüfen oder den Volltext bei den Autor:innen manuell anfragen."
+            ),
             RetrievalStatus.FAILED_VALIDATION: "Quarantäne-Datei manuell prüfen.",
             RetrievalStatus.ERROR: "Provider-Fehler prüfen und später erneut versuchen.",
         }[result.status]

@@ -191,3 +191,20 @@ def test_diagnostics_connection_test_runs_only_after_button_click(
     assert not app.exception
     assert route.call_count == 1
     assert any("API-Antwort erhalten" in item.value for item in app.success)
+
+
+def test_publisher_diagnostics_does_not_offer_unverified_connection_test(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("CACHE_DB", str(tmp_path / "cache.sqlite"))
+    monkeypatch.setenv("ELSEVIER_API_KEY", "test-secret")
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30)
+    app.session_state["diagnostics_panel"] = True
+
+    with respx.mock:
+        app.run()
+
+    assert not app.exception
+    assert "Verlags-TDM-APIs" not in app.selectbox(key="diagnostic_provider").options
+    assert any("nicht bestätigt" in caption.value for caption in app.caption)

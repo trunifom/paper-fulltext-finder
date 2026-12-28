@@ -128,6 +128,7 @@ async def test_openalex_returns_no_candidates_for_unknown_doi(tmp_path: Path) ->
 @pytest.mark.parametrize(
     ("status_code", "error_code", "error_type"),
     [
+        (401, "unauthorized", ProviderAuthenticationError),
         (403, "key_not_activated", ProviderAuthenticationError),
         (503, "usage_lookup_failed", ProviderUnavailableError),
     ],

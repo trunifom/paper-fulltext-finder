@@ -14,11 +14,13 @@ import httpx
 
 from fulltext_retriever.config import PROFILE_SECRET_FIELDS, Settings
 from fulltext_retriever.exceptions import (
+    ProviderAuthenticationError,
     ProviderNotConfiguredError,
     ProviderUnavailableError,
     RateLimitError,
 )
 from fulltext_retriever.http.client import PoliteHttpClient
+from fulltext_retriever.logging_setup import redact_log_text
 from fulltext_retriever.models import ReferenceRecord
 from fulltext_retriever.providers.registry import build_default_providers
 
@@ -354,6 +356,12 @@ async def test_provider_connection(
                 candidates = []
             else:
                 candidates = await provider.find_candidates(record, client, settings)
+    except ProviderAuthenticationError as exc:
+        return ConnectionTestResult(
+            provider=provider_name,
+            success=False,
+            detail=redact_log_text(str(exc)),
+        )
     except ProviderNotConfiguredError:
         return ConnectionTestResult(
             provider=provider_name,

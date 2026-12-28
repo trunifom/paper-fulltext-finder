@@ -140,6 +140,11 @@ class OpenAlexProvider(BaseProvider):
 
 def raise_for_openalex_status(response: httpx.Response) -> None:
     """Translate known OpenAlex key and usage-lookup failures into actionable errors."""
+    if response.status_code == 401:
+        raise ProviderAuthenticationError(
+            "OpenAlex HTTP 401: Der API-Schlüssel fehlt oder ist ungültig. "
+            "Bitte den Schlüssel in den Einstellungen prüfen."
+        )
     if response.status_code in {403, 503}:
         try:
             payload = response.json()

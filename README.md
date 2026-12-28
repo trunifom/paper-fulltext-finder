@@ -83,6 +83,10 @@ Neue CLI-Protokolle und HTTPX-Meldungen maskieren URL-Abfrageparameter und
 bekannte Zugangsdaten. Ältere Logs können weiterhin vertrauliche Angaben
 enthalten und sollten vor einer Weitergabe geprüft werden. Falls ein Schlüssel
 offengelegt wurde, muss er beim jeweiligen Anbieter ersetzt werden.
+Meldet OpenAlex HTTP 401, den hinterlegten API-Schlüssel prüfen; bei
+`key_not_activated` muss der Aktivierungslink aus der OpenAlex-E-Mail bestätigt
+werden. Ein fehlender oder fehlerhafter Schlüssel sollte nicht in Logs oder
+Screenshots weitergegeben werden.
 
 Jeder Lauf erhält unter `data/outputs/` einen eigenen Ordner mit Zeitstempel,
 bereinigtem Eingabedateinamen und eindeutiger Lauf-ID, zum Beispiel

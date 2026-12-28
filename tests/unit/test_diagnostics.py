@@ -114,6 +114,31 @@ async def test_crossref_connection_test_makes_one_metadata_request(tmp_path: Pat
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status_code", "error_code"),
+    [(401, "unauthorized"), (403, "key_not_activated")],
+)
+async def test_openalex_authentication_errors_are_actionable_and_do_not_leak_secrets(
+    tmp_path: Path, status_code: int, error_code: str
+) -> None:
+    settings = _settings(
+        tmp_path, enabled_stages=[2], max_retries=0, openalex_api_key="test-secret"
+    )
+    with respx.mock as router:
+        route = router.get(
+            "https://api.openalex.org/works/https://doi.org/10.0000/"
+            "fulltext-retriever-diagnostic"
+        ).mock(return_value=httpx.Response(status_code, json={"error": error_code}))
+        result = await run_provider_connection_test("openalex", settings)
+
+    assert route.call_count == 1
+    assert not result.success
+    assert "OpenAlex" in result.detail
+    assert "Schlüssel" in result.detail
+    assert "test-secret" not in result.detail
+
+
+@pytest.mark.asyncio
 async def test_connection_test_reports_retry_after_without_exposing_request_details(
     tmp_path: Path,
 ) -> None:

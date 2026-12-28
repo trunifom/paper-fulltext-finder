@@ -216,6 +216,29 @@ def test_publisher_diagnostics_does_not_offer_unverified_connection_test(
     assert any("nicht bestätigt" in caption.value for caption in app.caption)
 
 
+def test_openalex_activation_failure_is_shown_in_diagnostics(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("CACHE_DB", str(tmp_path / "cache.sqlite"))
+    monkeypatch.setenv("OPENALEX_API_KEY", "test-secret")
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30)
+    app.session_state["diagnostics_panel"] = True
+    with respx.mock as router:
+        route = router.get(
+            "https://api.openalex.org/works/https://doi.org/10.0000/"
+            "fulltext-retriever-diagnostic"
+        ).mock(return_value=httpx.Response(403, json={"error": "key_not_activated"}))
+        app.run()
+        app.selectbox(key="diagnostic_provider").select("OpenAlex")
+        app.button(key="test_provider_connection").click().run()
+
+    assert not app.exception
+    assert route.call_count == 1
+    assert any("Aktivierungslink" in error.value for error in app.error)
+    assert all("test-secret" not in error.value for error in app.error)
+
+
 def test_results_show_review_and_license_hints_for_new_and_legacy_results(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

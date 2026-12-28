@@ -94,6 +94,18 @@ zum Beispiel `doi_10.1000_beispiel_0123456789abcdef.pdf`. Die vollständige
 DOI und der zugehörige Dateipfad stehen im Ergebnisbericht. Bestehende
 Cache-Dateien werden in den Laufordner kopiert; Originaldateien bleiben erhalten.
 
+Die Ergebnisberichte enthalten, soweit bekannt, den ursprünglichen Anbieter-Host,
+einen Lizenzhinweis, den Abrufzeitpunkt, die Seitenzahl und eine SHA-256-Prüfsumme.
+URL-Abfrageparameter werden nicht als Herkunft gespeichert. Ein Lizenzhinweis ist
+keine Nutzungsfreigabe; insbesondere bei Verlagszugang gelten die jeweiligen
+Lizenzbedingungen. Strukturprüfung und Prüfsumme bestätigen weder die inhaltliche
+Vollständigkeit noch die Zuordnung zum Literatureintrag. Die Nacharbeitsliste
+enthält daher auch entsprechende Prüfhilfen, insbesondere für einseitige PDFs.
+Bei älteren Cache-Einträgen können Herkunft und Lizenz fehlen. Ändert sich eine
+Datei gegenüber ihrer gespeicherten Prüfsumme, wird sie nicht erneut übernommen,
+sondern muss manuell geprüft werden. Ohne pikepdf-Prüfung wird nur der PDF-Header
+geprüft und die fehlende Seitenzahl im Bericht kenntlich gemacht.
+
 CLI-Läufe werden dauerhaft in derselben SQLite-Datenbank wie der Lookup-Cache
 gespeichert. `run` gibt eine Lauf-ID aus; mit `runs` und `status <Lauf-ID>` lassen
 sich Fortschritt und Zustand später prüfen. `pause <Lauf-ID>` und

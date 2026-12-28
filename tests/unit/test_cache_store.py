@@ -5,7 +5,7 @@ import aiosqlite
 import pytest
 
 from fulltext_retriever.cache.sqlite_store import SqliteCacheStore
-from fulltext_retriever.models import RetrievalStatus
+from fulltext_retriever.models import DocumentProvenance, RetrievalStatus
 
 
 @pytest.mark.asyncio
@@ -19,6 +19,10 @@ async def test_cache_round_trip(tmp_path: Path) -> None:
         RetrievalStatus.FOUND_PDF,
         provider="unpaywall",
         saved_path=saved_path,
+        sha256="digest",
+        provenance=DocumentProvenance(
+            source_host="example.org", page_count=1, review_reasons=["Manuell prüfen"]
+        ),
     )
 
     entry = await store.get("10.1000/example")
@@ -27,6 +31,10 @@ async def test_cache_round_trip(tmp_path: Path) -> None:
     assert entry.status == RetrievalStatus.FOUND_PDF
     assert entry.provider == "unpaywall"
     assert entry.saved_path == saved_path
+    assert entry.sha256 == "digest"
+    assert entry.provenance is not None
+    assert entry.provenance.source_host == "example.org"
+    assert entry.provenance.review_reasons == ["Manuell prüfen"]
 
 
 @pytest.mark.asyncio
@@ -80,3 +88,5 @@ async def test_cache_init_migrates_legacy_schema(tmp_path: Path) -> None:
     entry = await store.get("10.1000/legacy")
     assert entry is not None
     assert entry.expires_at is None
+    assert entry.sha256 is None
+    assert entry.provenance is None

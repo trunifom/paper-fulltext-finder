@@ -10,6 +10,7 @@ from fulltext_retriever.export.report_writer import (
 )
 from fulltext_retriever.models import (
     AttemptLog,
+    DocumentProvenance,
     ReferenceRecord,
     RetrievalResult,
     RetrievalStatus,
@@ -45,6 +46,30 @@ def test_csv_reports_include_status_attempts_and_quarantine(tmp_path: Path) -> N
 
     report_path = write_csv_report([result], tmp_path / "reports" / "report.csv")
     assert report_path.read_text(encoding="utf-8") == content
+
+
+def test_csv_report_includes_provenance_and_review_warnings() -> None:
+    result = RetrievalResult(
+        record=ReferenceRecord(source_file="refs.ris", doi="10.1000/example"),
+        status=RetrievalStatus.FOUND_PDF,
+        sha256="digest",
+        provenance=DocumentProvenance(
+            source_host="example.org",
+            license_hint="cc-by",
+            page_count=1,
+            review_reasons=["Vollständigkeit prüfen"],
+        ),
+    )
+    row = next(csv.DictReader(io.StringIO(csv_report_content([result]))))
+    assert row["sha256"] == "digest"
+    assert row["source_host"] == "example.org"
+    assert row["license_hint"] == "cc-by"
+    assert row["page_count"] == "1"
+    assert row["review_reasons"] == "Vollständigkeit prüfen"
+    follow_up = next(csv.DictReader(io.StringIO(follow_up_csv_content([result]))))
+    assert follow_up["status"] == "found_pdf"
+    assert follow_up["reason"] == "Vollständigkeit prüfen"
+    assert "manuell prüfen" in follow_up["next_action"]
 
 
 def test_follow_up_csv_contains_only_unresolved_records(tmp_path: Path) -> None:

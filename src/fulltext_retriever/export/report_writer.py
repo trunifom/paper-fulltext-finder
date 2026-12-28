@@ -16,6 +16,12 @@ _REPORT_FIELDS = (
     "status",
     "provider",
     "saved_path",
+    "sha256",
+    "source_host",
+    "license_hint",
+    "retrieved_at",
+    "page_count",
+    "review_reasons",
     "quarantine_status",
     "attempts",
 )
@@ -60,12 +66,18 @@ def follow_up_csv_content(results: list[RetrievalResult]) -> str:
     writer.writerows(
         _follow_up_row(result)
         for result in results
-        if result.status
-        in {
-            RetrievalStatus.NOT_FOUND,
-            RetrievalStatus.FAILED_VALIDATION,
-            RetrievalStatus.ERROR,
-        }
+        if (
+            result.status
+            in {
+                RetrievalStatus.NOT_FOUND,
+                RetrievalStatus.FAILED_VALIDATION,
+                RetrievalStatus.ERROR,
+            }
+            or (
+                result.status in {RetrievalStatus.FOUND_PDF, RetrievalStatus.FOUND_XML}
+                and bool(result.provenance and result.provenance.review_reasons)
+            )
+        )
     )
     return buffer.getvalue()
 
@@ -84,12 +96,34 @@ def _result_row(result: RetrievalResult) -> dict[str, str | int | None]:
         "status": result.status.value,
         "provider": result.winning_provider,
         "saved_path": str(result.saved_path) if result.saved_path else None,
+        "sha256": result.sha256,
+        "source_host": result.provenance.source_host if result.provenance else None,
+        "license_hint": result.provenance.license_hint if result.provenance else None,
+        "retrieved_at": (
+            result.provenance.retrieved_at.isoformat()
+            if result.provenance and result.provenance.retrieved_at
+            else None
+        ),
+        "page_count": result.provenance.page_count if result.provenance else None,
+        "review_reasons": (
+            " | ".join(result.provenance.review_reasons) if result.provenance else None
+        ),
         "quarantine_status": "review_required" if validation_failed else "not_quarantined",
         "attempts": attempts,
     }
 
 
 def _follow_up_row(result: RetrievalResult) -> dict[str, str | None]:
+    if result.status in {RetrievalStatus.FOUND_PDF, RetrievalStatus.FOUND_XML}:
+        assert result.provenance is not None
+        return {
+            "doi": result.record.doi,
+            "title": result.record.title,
+            "authors": "; ".join(result.record.authors),
+            "status": result.status.value,
+            "reason": " | ".join(result.provenance.review_reasons),
+            "next_action": "Datei und Zuordnung zum Literatureintrag manuell prüfen.",
+        }
     reason = next(
         (
             attempt.detail
@@ -105,6 +139,10 @@ def _follow_up_row(result: RetrievalResult) -> dict[str, str | None]:
     )
     if not result.record.doi:
         next_action = "DOI anhand Titel und Autor:innen ergänzen und danach erneut suchen."
+    elif result.status == RetrievalStatus.ERROR and any(
+        attempt.provider == "sqlite_cache" for attempt in result.attempts
+    ):
+        next_action = "Cache-Datei und Laufprotokoll manuell prüfen."
     else:
         next_action = {
             RetrievalStatus.NOT_FOUND: "Im Open Access Button prüfen oder manuell anfragen.",

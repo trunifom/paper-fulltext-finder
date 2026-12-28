@@ -1,3 +1,4 @@
+import hashlib
 import re
 from pathlib import Path
 from urllib.parse import quote
@@ -9,6 +10,7 @@ import respx
 
 from fulltext_retriever.cache.sqlite_store import SqliteCacheStore
 from fulltext_retriever.config import Settings
+from fulltext_retriever.export.report_writer import follow_up_csv_content
 from fulltext_retriever.models import ReferenceRecord, RetrievalStatus
 from fulltext_retriever.pipeline import process_records
 from fulltext_retriever.providers.stage3_preprints import (
@@ -142,10 +144,15 @@ async def test_process_records_downloads_and_caches_valid_pdf(tmp_path: Path) ->
         unpaywall = router.get(_unpaywall_url(doi)).mock(
             return_value=httpx.Response(
                 200,
-                json={"best_oa_location": {"url_for_pdf": "https://files.example.org/paper.pdf"}},
+                json={
+                    "best_oa_location": {
+                        "url_for_pdf": "https://files.example.org/paper.pdf?token=private",
+                        "license": "https://licenses.example.org/by?token=private",
+                    }
+                },
             )
         )
-        download = router.get("https://files.example.org/paper.pdf").mock(
+        download = router.get("https://files.example.org/paper.pdf?token=private").mock(
             return_value=httpx.Response(
                 200,
                 content=pdf_bytes,
@@ -159,9 +166,18 @@ async def test_process_records_downloads_and_caches_valid_pdf(tmp_path: Path) ->
     assert first[0].saved_path is not None
     assert first[0].saved_path.is_file()
     assert first[0].saved_path.name.startswith("doi_10.1000_example_")
+    assert first[0].sha256 == hashlib.sha256(pdf_bytes).hexdigest()
+    assert first[0].provenance is not None
+    assert first[0].provenance.source_host == "files.example.org"
+    assert first[0].provenance.license_hint == "https://licenses.example.org/by?[maskiert]"
+    assert first[0].provenance.page_count == 1
+    assert any("nur eine Seite" in warning for warning in first[0].provenance.review_reasons)
+    assert "private" not in first[0].model_dump_json()
     assert list((tmp_path / "staging").glob("*.pdf"))[0].read_bytes() == pdf_bytes
     assert second[0].status == RetrievalStatus.FOUND_PDF
     assert second[0].attempts[0].outcome == "cache_hit"
+    assert second[0].sha256 == first[0].sha256
+    assert second[0].provenance == first[0].provenance
     assert unpaywall.call_count == 1
     assert download.call_count == 1
 
@@ -231,6 +247,87 @@ async def test_cache_hit_copies_legacy_name_in_same_directory(tmp_path: Path) ->
     assert result.saved_path.name.startswith("doi_10.1000_legacy_")
     assert result.saved_path.read_bytes() == pdf_bytes
     assert legacy_path.read_bytes() == pdf_bytes
+    assert result.sha256 == hashlib.sha256(pdf_bytes).hexdigest()
+    assert result.provenance is not None
+    assert result.provenance.page_count == 1
+    assert any("nicht gespeichert" in reason for reason in result.provenance.review_reasons)
+    cached = await cache.get("10.1000/legacy")
+    assert cached is not None
+    assert cached.sha256 == result.sha256
+    assert cached.provenance == result.provenance
+
+
+async def test_modified_cache_file_is_not_reused_or_overwritten(tmp_path: Path) -> None:
+    doi = "10.1000/modified-cache"
+    pdf_bytes = _make_pdf(tmp_path / "source.pdf")
+    settings = _settings(tmp_path)
+    with respx.mock as router:
+        _mock_empty_stage3(router)
+        router.get(_unpaywall_url(doi)).mock(
+            return_value=httpx.Response(
+                200,
+                json={"best_oa_location": {"url_for_pdf": "https://files.example.org/paper.pdf"}},
+            )
+        )
+        download = router.get("https://files.example.org/paper.pdf").mock(
+            return_value=httpx.Response(200, content=pdf_bytes)
+        )
+        first = (await process_records([_record(doi)], settings))[0]
+        assert first.saved_path is not None
+        first.saved_path.write_bytes(b"modified")
+        second = (await process_records([_record(doi)], settings))[0]
+
+    assert second.status == RetrievalStatus.ERROR
+    assert "verändert" in second.attempts[0].detail
+    assert second.saved_path == first.saved_path
+    assert first.saved_path.read_bytes() == b"modified"
+    assert download.call_count == 1
+    assert "Cache-Datei und Laufprotokoll manuell prüfen" in follow_up_csv_content([second])
+
+
+async def test_invalid_legacy_cache_file_is_preserved_and_reported(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    legacy_path = tmp_path / "legacy.pdf"
+    legacy_path.write_bytes(b"<html>not a PDF</html>")
+    cache = SqliteCacheStore(settings.cache_db)
+    await cache.init()
+    await cache.put(
+        "10.1000/invalid-cache",
+        RetrievalStatus.FOUND_PDF,
+        provider="unpaywall",
+        saved_path=legacy_path,
+    )
+
+    with respx.mock:
+        result = (await process_records([_record("10.1000/invalid-cache")], settings))[0]
+
+    assert result.status == RetrievalStatus.ERROR
+    assert result.attempts[0].outcome == "failed_validation"
+    assert result.saved_path == legacy_path
+    assert legacy_path.read_bytes() == b"<html>not a PDF</html>"
+
+
+async def test_disabled_pikepdf_check_is_reported(tmp_path: Path) -> None:
+    doi = "10.1000/header-only"
+    header_only = b"%PDF-1.7\n" + b"x" * 200
+    settings = _settings(tmp_path, check_pdf_with_pikepdf=False)
+    with respx.mock as router:
+        _mock_empty_stage3(router)
+        router.get(_unpaywall_url(doi)).mock(
+            return_value=httpx.Response(
+                200,
+                json={"best_oa_location": {"url_for_pdf": "https://files.example.org/paper.pdf"}},
+            )
+        )
+        router.get("https://files.example.org/paper.pdf").mock(
+            return_value=httpx.Response(200, content=header_only)
+        )
+        result = (await process_records([_record(doi)], settings))[0]
+
+    assert result.status == RetrievalStatus.FOUND_PDF
+    assert result.provenance is not None
+    assert result.provenance.page_count is None
+    assert any("Seitenzahl" in reason for reason in result.provenance.review_reasons)
 
 
 async def test_process_records_quarantines_false_pdf_response(tmp_path: Path) -> None:

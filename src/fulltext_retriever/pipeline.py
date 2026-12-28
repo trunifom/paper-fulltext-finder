@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import shutil
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlparse
 from uuid import uuid4
 
 import httpx
@@ -21,11 +23,15 @@ from fulltext_retriever.exceptions import (
     ProviderNotConfiguredError,
     ProviderUnavailableError,
     RateLimitError,
+    ValidationError,
 )
 from fulltext_retriever.export.zotero_bridge import stage_for_zotero
 from fulltext_retriever.http.client import PoliteHttpClient
+from fulltext_retriever.logging_setup import redact_log_text
 from fulltext_retriever.models import (
     AttemptLog,
+    CacheEntry,
+    DocumentProvenance,
     ReferenceRecord,
     RetrievalCandidate,
     RetrievalResult,
@@ -39,10 +45,11 @@ from fulltext_retriever.run_outputs import (
     prepare_run_output_dirs,
     settings_for_run,
 )
-from fulltext_retriever.validation.pdf_validator import validate_pdf_file
+from fulltext_retriever.validation.pdf_validator import PdfCheckResult, validate_pdf_file
 from fulltext_retriever.validation.xml_validator import validate_xml_file
 
 logger = logging.getLogger(__name__)
+_IDENTITY_REVIEW_REASON = "Zugehörigkeit zum Literatureintrag wurde nicht automatisch bestätigt."
 
 
 @dataclass
@@ -146,6 +153,40 @@ async def process_records(
                 and cached.saved_path is not None
                 and cached.saved_path.is_file()
             ):
+                result.saved_path = cached.saved_path
+                try:
+                    cached_digest, provenance = _inspect_cached_file(
+                        cached, cached.saved_path, settings
+                    )
+                except (OSError, ValidationError) as exc:
+                    result.status = RetrievalStatus.ERROR
+                    result.attempts.append(
+                        AttemptLog(
+                            stage=1,
+                            provider="sqlite_cache",
+                            outcome=(
+                                "failed_validation" if isinstance(exc, ValidationError) else "error"
+                            ),
+                            detail=(
+                                str(exc)
+                                if isinstance(exc, ValidationError)
+                                else (
+                                    "Cache-Datei konnte nicht geprüft werden "
+                                    f"({type(exc).__name__})."
+                                )
+                            ),
+                        )
+                    )
+                    continue
+                if cached.provenance is None:
+                    await cache.put(
+                        cache_key,
+                        cached.status,
+                        provider=cached.provider,
+                        saved_path=cached.saved_path,
+                        sha256=cached_digest,
+                        provenance=provenance,
+                    )
                 content_kind = "pdf" if cached.status == RetrievalStatus.FOUND_PDF else "xml"
                 target_dir = settings.pdf_dir if content_kind == "pdf" else settings.xml_dir
                 target_path = target_dir / build_fulltext_filename(cache_key, content_kind)
@@ -184,6 +225,8 @@ async def process_records(
                 result.status = cached.status
                 result.winning_provider = cached.provider
                 result.saved_path = cached_path
+                result.sha256 = cached_digest
+                result.provenance = provenance
                 result.attempts.append(
                     AttemptLog(
                         stage=1,
@@ -321,19 +364,25 @@ async def _process_candidates(
         target_path = target_dir / filename
         try:
             if content_kind == "pdf":
-                saved_path, validation_reason = await _download_pdf(
+                saved_path, validation_reason, pdf_check = await _download_pdf(
                     candidate,
                     client,
                     settings,
                     target_path,
                 )
             else:
+                pdf_check = None
                 saved_path, validation_reason = await _download_xml(
                     candidate,
                     client,
                     settings,
                     target_path,
                 )
+            digest = (
+                _file_sha256(saved_path)
+                if saved_path is not None and validation_reason is None
+                else None
+            )
         except Exception as exc:
             state.had_provider_error = True
             detail = _error_detail(exc)
@@ -372,15 +421,33 @@ async def _process_candidates(
         result.winning_stage = candidate.stage
         result.winning_provider = candidate.provider
         result.saved_path = saved_path
+        result.sha256 = digest
+        result.provenance = DocumentProvenance(
+            source_host=redact_log_text(urlparse(candidate.url).hostname or "") or None,
+            license_hint=(
+                redact_log_text(candidate.license_hint) if candidate.license_hint else None
+            ),
+            retrieved_at=datetime.now(UTC),
+            page_count=pdf_check.page_count if pdf_check is not None else None,
+            review_reasons=(
+                _pdf_review_reasons(pdf_check)
+                if pdf_check is not None
+                else [_IDENTITY_REVIEW_REASON]
+            ),
+        )
         result.attempts.append(
             AttemptLog(
                 stage=candidate.stage,
                 provider=candidate.provider,
                 outcome="validated",
                 detail=(
-                    "PDF heruntergeladen und strukturell validiert."
-                    if content_kind == "pdf"
-                    else "JATS-XML heruntergeladen und strukturell validiert."
+                    "JATS-XML heruntergeladen und strukturell validiert."
+                    if pdf_check is None
+                    else (
+                        "PDF heruntergeladen und strukturell validiert."
+                        if pdf_check.page_count is not None
+                        else "PDF heruntergeladen; nur der Header wurde geprüft."
+                    )
                 ),
             )
         )
@@ -389,6 +456,8 @@ async def _process_candidates(
             status,
             provider=candidate.provider,
             saved_path=saved_path,
+            sha256=result.sha256,
+            provenance=result.provenance,
         )
         if status == RetrievalStatus.FOUND_PDF:
             _stage_for_zotero(result, settings)
@@ -469,12 +538,52 @@ def _stage_for_zotero(result: RetrievalResult, settings: Settings) -> None:
     )
 
 
+def _file_sha256(path: Path) -> str:
+    with path.open("rb") as document:
+        return hashlib.file_digest(document, "sha256").hexdigest()
+
+
+def _inspect_cached_file(
+    cached: CacheEntry, path: Path, settings: Settings
+) -> tuple[str, DocumentProvenance]:
+    digest = _file_sha256(path)
+    if cached.sha256 is not None and cached.sha256 != digest:
+        raise ValidationError(
+            "Cache-Datei wurde seit dem Download verändert; bitte Datei manuell prüfen."
+        )
+    if cached.provenance is not None:
+        return digest, cached.provenance
+
+    review_reasons = ["Ursprüngliche Herkunft und Lizenz wurden nicht gespeichert."]
+    page_count = None
+    if cached.status == RetrievalStatus.FOUND_PDF:
+        validation = validate_pdf_file(
+            path, min_bytes=settings.min_pdf_bytes, use_pikepdf=settings.check_pdf_with_pikepdf
+        )
+        if not validation.valid:
+            raise ValidationError(f"Cache-Datei ist nicht gültig: {validation.reason}")
+        page_count = validation.page_count
+        review_reasons.extend(_pdf_review_reasons(validation))
+    else:
+        review_reasons.append(_IDENTITY_REVIEW_REASON)
+    return digest, DocumentProvenance(page_count=page_count, review_reasons=review_reasons)
+
+
+def _pdf_review_reasons(validation: PdfCheckResult) -> list[str]:
+    reasons = [_IDENTITY_REVIEW_REASON]
+    if validation.page_count == 1:
+        reasons.append("PDF hat nur eine Seite; Vollständigkeit manuell prüfen.")
+    elif validation.page_count is None:
+        reasons.append("PDF-Seitenzahl wurde nicht überprüft.")
+    return reasons
+
+
 async def _download_pdf(
     candidate: RetrievalCandidate,
     client: PoliteHttpClient,
     settings: Settings,
     target_path: Path,
-) -> tuple[Path | None, str | None]:
+) -> tuple[Path | None, str | None, PdfCheckResult | None]:
     """Stream, validate, and atomically place one PDF candidate."""
     settings.pdf_dir.mkdir(parents=True, exist_ok=True)
     temp_path = target_path.with_name(f".{target_path.name}.{uuid4().hex}.part")
@@ -494,7 +603,7 @@ async def _download_pdf(
         validation = validate_pdf_file(
             temp_path,
             min_bytes=settings.min_pdf_bytes,
-            use_pikepdf=True,
+            use_pikepdf=settings.check_pdf_with_pikepdf,
         )
         if not validation.valid:
             settings.quarantine_dir.mkdir(parents=True, exist_ok=True)
@@ -502,10 +611,10 @@ async def _download_pdf(
                 f"{target_path.stem}.{uuid4().hex}.invalid"
             )
             temp_path.replace(quarantine_path)
-            return None, validation.reason
+            return None, validation.reason, validation
 
         temp_path.replace(target_path)
-        return target_path, None
+        return target_path, None, validation
     finally:
         temp_path.unlink(missing_ok=True)
 

@@ -74,6 +74,16 @@ class AttemptLog(BaseModel):
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
+class DocumentProvenance(BaseModel):
+    """Non-secret information about a retrieved document."""
+
+    source_host: str | None = None
+    license_hint: str | None = None
+    retrieved_at: datetime | None = None
+    page_count: int | None = None
+    review_reasons: list[str] = Field(default_factory=list)
+
+
 class RetrievalResult(BaseModel):
     """Gesamtergebnis fuer einen einzelnen Literatureintrag."""
 
@@ -83,6 +93,7 @@ class RetrievalResult(BaseModel):
     winning_provider: str | None = None
     saved_path: Path | None = None
     sha256: str | None = None
+    provenance: DocumentProvenance | None = None
     attempts: list[AttemptLog] = Field(default_factory=list)
 
 
@@ -94,6 +105,8 @@ class CacheEntry(BaseModel):
     saved_path: Path | None = None
     updated_at: datetime
     expires_at: datetime | None = None
+    sha256: str | None = None
+    provenance: DocumentProvenance | None = None
 
 
 class RetrievalRunSummary(BaseModel):

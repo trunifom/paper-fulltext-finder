@@ -45,7 +45,11 @@ from fulltext_retriever.run_outputs import (
     prepare_run_output_dirs,
     settings_for_run,
 )
-from fulltext_retriever.validation.pdf_validator import PdfCheckResult, validate_pdf_file
+from fulltext_retriever.validation.pdf_validator import (
+    PdfCheckResult,
+    pdf_title_review_reason,
+    validate_pdf_file,
+)
 from fulltext_retriever.validation.xml_validator import validate_xml_file
 
 logger = logging.getLogger(__name__)
@@ -226,7 +230,8 @@ async def process_records(
                 result.winning_provider = cached.provider
                 result.saved_path = cached_path
                 result.sha256 = cached_digest
-                result.provenance = provenance
+                result.provenance = provenance.model_copy(deep=True)
+                _add_pdf_title_review(result, settings)
                 result.attempts.append(
                     AttemptLog(
                         stage=1,
@@ -460,6 +465,7 @@ async def _process_candidates(
             provenance=result.provenance,
         )
         if status == RetrievalStatus.FOUND_PDF:
+            _add_pdf_title_review(result, settings)
             _stage_for_zotero(result, settings)
         return
 
@@ -576,6 +582,21 @@ def _pdf_review_reasons(validation: PdfCheckResult) -> list[str]:
     elif validation.page_count is None:
         reasons.append("PDF-Seitenzahl wurde nicht überprüft.")
     return reasons
+
+
+def _add_pdf_title_review(result: RetrievalResult, settings: Settings) -> None:
+    if (
+        result.status != RetrievalStatus.FOUND_PDF
+        or result.saved_path is None
+        or result.provenance is None
+        or not result.record.title
+    ):
+        return
+    reason = pdf_title_review_reason(
+        result.saved_path, result.record.title, settings.check_pdf_with_pikepdf
+    )
+    if reason is not None:
+        result.provenance.review_reasons.append(reason)
 
 
 async def _download_pdf(

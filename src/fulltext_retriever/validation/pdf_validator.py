@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from unicodedata import normalize
 
 PDF_MAGIC = b"%PDF-"
 SUSPICIOUS_PREFIXES = (b"<!doctype html", b"<html", b"<?xml", b"<error")
@@ -54,3 +55,32 @@ def validate_pdf_file(
             return PdfCheckResult(False, f"pikepdf-Validierung fehlgeschlagen: {exc}")
 
     return PdfCheckResult(True, "Header OK")
+
+
+def pdf_title_review_reason(path: Path, expected_title: str, use_pikepdf: bool) -> str | None:
+    expected = _normalize_title(expected_title)
+    if not expected:
+        return None
+    if not use_pikepdf:
+        return "PDF-Titelmetadaten wurden nicht geprüft."
+    try:
+        import pikepdf
+    except ImportError:
+        return "PDF-Titelmetadaten konnten ohne pikepdf nicht geprüft werden."
+
+    try:
+        with pikepdf.open(path) as pdf:
+            title = pdf.docinfo.get("/Title")
+            actual = _normalize_title(str(title)) if isinstance(title, pikepdf.String) else ""
+    except (OSError, ValueError, TypeError, pikepdf.PikepdfError):
+        return "PDF-Titelmetadaten konnten nicht gelesen werden; bitte manuell prüfen."
+
+    if not actual:
+        return "PDF-Titelmetadaten fehlen; Zuordnung manuell prüfen."
+    if actual != expected:
+        return "PDF-Titelmetadaten weichen möglicherweise vom Literatureintrag ab."
+    return None
+
+
+def _normalize_title(title: str) -> str:
+    return "".join(char for char in normalize("NFKC", title).casefold() if char.isalnum())

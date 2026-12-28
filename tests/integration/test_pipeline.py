@@ -19,9 +19,11 @@ from fulltext_retriever.providers.stage3_preprints import (
 )
 
 
-def _make_pdf(path: Path) -> bytes:
+def _make_pdf(path: Path, title: str | None = None) -> bytes:
     pdf = pikepdf.Pdf.new()
     pdf.add_blank_page()
+    if title is not None:
+        pdf.docinfo["/Title"] = pikepdf.String(title)
     pdf.save(path)
     return path.read_bytes()
 
@@ -180,6 +182,41 @@ async def test_process_records_downloads_and_caches_valid_pdf(tmp_path: Path) ->
     assert second[0].provenance == first[0].provenance
     assert unpaywall.call_count == 1
     assert download.call_count == 1
+
+
+async def test_pdf_title_review_is_specific_to_each_cached_record(tmp_path: Path) -> None:
+    doi = "10.1000/title-review"
+    pdf_bytes = _make_pdf(tmp_path / "source.pdf", title="A study of stress")
+    settings = _settings(tmp_path)
+    mismatched = ReferenceRecord(source_file="input.ris", doi=doi, title="Another study")
+    matching = ReferenceRecord(source_file="input.ris", doi=doi, title="A study of stress")
+
+    with respx.mock as router:
+        router.get(_unpaywall_url(doi)).mock(
+            return_value=httpx.Response(
+                200,
+                json={"best_oa_location": {"url_for_pdf": "https://files.example.org/paper.pdf"}},
+            )
+        )
+        download = router.get("https://files.example.org/paper.pdf").mock(
+            return_value=httpx.Response(200, content=pdf_bytes)
+        )
+        first = (await process_records([mismatched], settings))[0]
+        second = (await process_records([matching], settings))[0]
+        third = (await process_records([mismatched], settings))[0]
+
+    assert download.call_count == 1
+    for result in (first, second, third):
+        assert result.status == RetrievalStatus.FOUND_PDF
+        assert result.provenance is not None
+        assert any("nicht automatisch bestätigt" in r for r in result.provenance.review_reasons)
+    assert first.provenance is not None
+    assert second.provenance is not None
+    assert third.provenance is not None
+    assert any("weichen möglicherweise" in r for r in first.provenance.review_reasons)
+    assert not any("weichen möglicherweise" in r for r in second.provenance.review_reasons)
+    assert any("weichen möglicherweise" in r for r in third.provenance.review_reasons)
+    assert second.attempts[0].outcome == "cache_hit"
 
 
 async def test_cache_hit_copies_file_into_the_current_run_directory(tmp_path: Path) -> None:

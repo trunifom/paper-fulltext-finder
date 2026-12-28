@@ -112,6 +112,11 @@ keine Nutzungsfreigabe; insbesondere bei Verlagszugang gelten die jeweiligen
 Lizenzbedingungen. Strukturprüfung und Prüfsumme bestätigen weder die inhaltliche
 Vollständigkeit noch die Zuordnung zum Literatureintrag. Die Nacharbeitsliste
 enthält daher auch entsprechende Prüfhilfen, insbesondere für einseitige PDFs.
+Soweit ein Titel im Literatureintrag und PDF-Titelmetadaten vorhanden sind,
+werden diese zusätzlich verglichen. Fehlende oder abweichende Metadaten ergeben
+einen Prüfhinweis, keine automatische Ablehnung; auch eine Übereinstimmung
+bestätigt die Identität nicht. Der Vergleich erfolgt bei Cache-Treffern erneut
+für den jeweiligen Literatureintrag und nur bei aktivierter pikepdf-Prüfung.
 Bei älteren Cache-Einträgen können Herkunft und Lizenz fehlen. Ändert sich eine
 Datei gegenüber ihrer gespeicherten Prüfsumme, wird sie nicht erneut übernommen,
 sondern muss manuell geprüft werden. Ohne pikepdf-Prüfung wird nur der PDF-Header
